@@ -8,6 +8,8 @@ export type BrowserName = z.infer<typeof BrowserName>;
 export const AuditorName = z.enum([
   'navigation',
   'responsive',
+  'security',
+  'discoverability',
   'http',
   'accessibility',
   'performance',

@@ -152,7 +152,7 @@ describe('browser session, crawler integration, and failure handling', () => {
 
     // Crawl ledger recorded and deduplicated loop-a <-> loop-b
     const ledgerArtifact = output.result.artifacts.find((a) =>
-      a.relativeKey.endsWith('crawl-ledger.json'),
+      a.relativeKey.includes('crawl-ledger'),
     );
     expect(ledgerArtifact).toBeDefined();
     const ledger = JSON.parse(

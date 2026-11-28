@@ -14,9 +14,13 @@
         "build": "tsc -p tsconfig.json"
     },
     "dependencies": {
+        "@owerva/auditor-discoverability": "workspace:*",
+        "@owerva/auditor-responsive": "workspace:*",
+        "@owerva/auditor-security": "workspace:*",
         "@owerva/browser": "workspace:*",
         "@owerva/config": "workspace:*",
         "@owerva/crawler": "workspace:*",
+        "@owerva/evidence": "workspace:*",
         "@owerva/reporters": "workspace:*",
         "@owerva/schema": "workspace:*",
         "@owerva/scope": "workspace:*"

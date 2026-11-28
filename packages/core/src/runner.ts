@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -6,6 +6,7 @@ import {
   type BrowserLauncher,
 } from '@owerva/browser';
 import { saveConfigSnapshot, type ResolvedConfig } from '@owerva/config';
+import { EvidenceStore } from '@owerva/evidence';
 import {
   AuditResult,
   AuditRun,
@@ -32,7 +33,35 @@ import {
   type RecordEvidenceInput,
 } from './auditor.js';
 import { computeExitCode, EXIT_CODES, type ExitCode } from './exit-codes.js';
+import {
+  createDiscoverabilityAuditor,
+  createResponsiveAuditor,
+  createSecurityAuditor,
+} from './native-auditors.js';
 import { createNavigationAuditor } from './navigation-auditor.js';
+
+export const AUDITOR_ALLOWLIST: Readonly<Record<string, () => Auditor>> = {
+  navigation: createNavigationAuditor,
+  responsive: createResponsiveAuditor,
+  security: createSecurityAuditor,
+  discoverability: createDiscoverabilityAuditor,
+};
+
+function selectAllowedAuditors(requested: readonly string[]): Auditor[] {
+  const selected: Auditor[] = [AUDITOR_ALLOWLIST['navigation']!()];
+  const seen = new Set<string>(['navigation']);
+  for (const name of requested) {
+    if (seen.has(name)) continue;
+    const factory = Object.hasOwn(AUDITOR_ALLOWLIST, name)
+      ? AUDITOR_ALLOWLIST[name]
+      : undefined;
+    if (factory) {
+      seen.add(name);
+      selected.push(factory());
+    }
+  }
+  return selected;
+}
 
 export const TOOL_VERSION = '0.1.0';
 
@@ -79,25 +108,6 @@ async function writeAtomicFile(
 function generateRunId(): string {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   return `run-${stamp}-${randomBytes(4).toString('hex')}`;
-}
-
-function resolveSafeArtifactPath(artifactDir: string, relativeKey: string): string {
-  const normalized = path.normalize(relativeKey);
-  if (
-    path.isAbsolute(normalized) ||
-    normalized.startsWith('..') ||
-    normalized.split(/[\\/]/).includes('..')
-  ) {
-    throw new Error(`Unsafe evidence relativeKey: '${relativeKey}'`);
-  }
-  const resolved = path.resolve(artifactDir, normalized);
-  const rootWithSep = artifactDir.endsWith(path.sep)
-    ? artifactDir
-    : `${artifactDir}${path.sep}`;
-  if (!resolved.startsWith(rootWithSep)) {
-    throw new Error(`Evidence path escapes artifactDir: '${relativeKey}'`);
-  }
-  return resolved;
 }
 
 async function runWithTimeout<T>(
@@ -258,7 +268,6 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
   const collectedFindings: Finding[] = [];
   const collectedCoverage: CoverageEntry[] = [];
   const collectedArtifacts: Evidence[] = [];
-  let evidenceCounter = 0;
   let hadAuditorFailure = false;
   let hadAuditorSuccess = false;
 
@@ -274,12 +283,16 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     runState = 'discovering';
     await emitEvent('discover', `Discovering target ${targetCheck.normalized}`);
 
-    const activeAuditors: readonly Auditor[] = options.auditors ?? [
-      createNavigationAuditor(),
-    ];
+    const activeAuditors: readonly Auditor[] =
+      options.auditors ?? selectAllowedAuditors(config.auditors);
     const isStubCoverageOnly =
       activeAuditors.length === 1 &&
       activeAuditors[0]?.id === 'fixture-stub';
+
+    const evidenceStore = new EvidenceStore({
+      runId,
+      runRoot: artifactDir,
+    });
 
     const context: AuditorContext = {
       runId,
@@ -287,6 +300,7 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
       targetUrl: targetCheck.normalized,
       policy,
       budget,
+      observations: { pages: [] },
       fetch: (url, fetchOpts) =>
         constrainedFetch(url, {
           policy,
@@ -308,31 +322,15 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
           },
           pageSignal,
         ),
-      recordEvidence: async (input: RecordEvidenceInput) => {
-        evidenceCounter += 1;
-        const buf =
-          typeof input.content === 'string'
-            ? Buffer.from(input.content, 'utf8')
-            : input.content;
-        const sha256 = createHash('sha256').update(buf).digest('hex');
-        const dest = resolveSafeArtifactPath(artifactDir, input.relativeKey);
-        await writeAtomicFile(dest, buf);
-
-        const ev = Evidence.parse({
-          id: `ev-${runId}-${evidenceCounter}`,
-          runId,
+      recordEvidence: (input: RecordEvidenceInput) =>
+        evidenceStore.put({
           kind: input.kind,
           mime: input.mime,
-          bytes: buf.byteLength,
-          sha256,
-          relativeKey: input.relativeKey,
-          redactionStatus: input.redactionStatus ?? 'not-applicable',
-          timestamp: new Date().toISOString(),
+          content: input.content,
           source: input.source,
           sourceVersion: input.sourceVersion,
-        });
-        return ev;
-      },
+          ...(input.hint !== undefined ? { hint: input.hint } : {}),
+        }),
       registerResourceCleanup: (cleanup) => {
         cleanups.push(cleanup);
       },
