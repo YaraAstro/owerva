@@ -7,8 +7,12 @@ export type Sha256Hex = z.infer<typeof Sha256Hex>;
 
 export const RunState = z.enum([
   'queued',
+  'validating',
+  'discovering',
   'running',
+  'analyzing',
   'completed',
+  'partial',
   'failed',
   'cancelled',
 ]);

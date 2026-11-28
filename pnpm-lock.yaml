@@ -33,6 +33,18 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1))
 
+  apps/cli:
+    dependencies:
+      '@owerva/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@owerva/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      commander:
+        specifier: 15.1.0
+        version: 15.1.0
+
   packages/config:
     dependencies:
       '@owerva/schema':
@@ -44,6 +56,27 @@ importers:
       zod:
         specifier: 4.6.7
         version: 4.6.7
+
+  packages/core:
+    dependencies:
+      '@owerva/config':
+        specifier: workspace:*
+        version: link:../config
+      '@owerva/reporters':
+        specifier: workspace:*
+        version: link:../reporters
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../schema
+      '@owerva/scope':
+        specifier: workspace:*
+        version: link:../scope
+
+  packages/reporters:
+    dependencies:
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../schema
 
   packages/schema:
     dependencies:
@@ -373,6 +406,10 @@ packages:
   chai@6.3.0:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
     engines: {node: '>=18'}
+
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
@@ -1155,6 +1192,8 @@ snapshots:
       qified: 0.10.1
 
   chai@6.3.0: {}
+
+  commander@15.1.0: {}
 
   cross-spawn@7.0.6:
     dependencies:
