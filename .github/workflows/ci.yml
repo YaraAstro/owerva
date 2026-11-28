@@ -44,6 +44,10 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm --filter @owerva/browser exec playwright install --with-deps chromium
 
+      - name: Enable Chromium user-namespace sandbox on Ubuntu
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Install Playwright Chromium (Windows)
         if: runner.os == 'Windows'
         run: pnpm --filter @owerva/browser exec playwright install chromium
