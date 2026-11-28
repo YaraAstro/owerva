@@ -50,7 +50,9 @@ describe('audit runner lifecycle, resilience, and cleanup', () => {
     const artifactsRoot = await makeTempArtifactsDir();
 
     const output = await runAudit({
-      resolvedConfig: makeConfig(fixture.origin),
+      resolvedConfig: makeConfig(fixture.origin, {
+        auditors: ['responsive', 'http'],
+      }),
       artifactsRoot,
     });
 

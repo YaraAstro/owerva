@@ -1,6 +1,8 @@
 import type { AuditResult, AuditRun } from '@owerva/schema';
+import { formatHtmlReport } from './html.js';
+import { formatCanonicalJsonReport } from './json.js';
 
-export type ReportFormat = 'json' | 'text';
+export type ReportFormat = 'json' | 'text' | 'html';
 
 export interface RunReportEnvelope {
   readonly run: AuditRun;
@@ -15,7 +17,16 @@ export function formatAuditReport(
   format: ReportFormat,
 ): string {
   if (format === 'json') {
-    return JSON.stringify(report, null, 2);
+    return formatCanonicalJsonReport(report);
+  }
+
+  if (format === 'html') {
+    return formatHtmlReport({
+      run: report.run,
+      result: report.result,
+      exitCode: report.exitCode,
+      notice: report.notice,
+    });
   }
 
   const lines: string[] = [

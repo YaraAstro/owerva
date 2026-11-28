@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { Command } from 'commander';
 import {
   loadConfigFile,
@@ -13,6 +15,16 @@ import {
   runAudit,
   type ReportFormat,
 } from '@owerva/core';
+import { compareRuns, type RunComparisonMetadata } from '@owerva/findings';
+import {
+  PolicyThresholdConfigSchema,
+  evaluatePolicy,
+} from '@owerva/policy';
+import {
+  formatCanonicalJsonReport,
+  formatHtmlReport,
+} from '@owerva/reporters';
+import { AuditResult, AuditRun } from '@owerva/schema';
 
 const APPROVED_FIXTURE_ORIGINS = new Set([
   'http://127.0.0.1:4173',
@@ -89,12 +101,40 @@ async function resolveScanConfig(
 
 function parseFormat(raw: string | undefined): ReportFormat {
   const fmt = raw ?? 'text';
-  if (fmt !== 'json' && fmt !== 'text') {
+  if (fmt !== 'json' && fmt !== 'text' && fmt !== 'html') {
     throw new ConfigValidationError(
-      `Unsupported --format '${fmt}'; expected 'json' or 'text'`,
+      `Unsupported --format '${fmt}'; expected 'json', 'text', or 'html'`,
     );
   }
   return fmt;
+}
+
+async function loadResultAndManifest(resultsFilePath: string): Promise<{
+  result: AuditResult;
+  manifest?: AuditRun;
+}> {
+  const rawResult = await readFile(resultsFilePath, 'utf8');
+  const result = AuditResult.parse(JSON.parse(rawResult));
+  const manifestPath = path.join(path.dirname(resultsFilePath), 'manifest.json');
+  try {
+    const rawManifest = await readFile(manifestPath, 'utf8');
+    const manifest = AuditRun.parse(JSON.parse(rawManifest));
+    return { result, manifest };
+  } catch {
+    return { result };
+  }
+}
+
+function toComparisonMeta(
+  result: AuditResult,
+  manifest?: AuditRun,
+): RunComparisonMetadata {
+  return {
+    runId: result.runId,
+    ...(manifest?.toolVersion ? { toolVersion: manifest.toolVersion } : {}),
+    ...(manifest?.configDigest ? { configDigest: manifest.configDigest } : {}),
+    ...(manifest?.state ? { state: manifest.state } : {}),
+  };
 }
 
 const program = new Command();
@@ -186,5 +226,138 @@ program
       process.removeListener('SIGTERM', onSignal);
     }
   });
+
+program
+  .command('compare')
+  .description('Compare a baseline results.json against a latest results.json')
+  .argument('<baseline>', 'Path to baseline results.json')
+  .argument('<latest>', 'Path to latest results.json')
+  .option('--policy <file>', 'Optional JSON policy threshold config')
+  .option('-f, --format <format>', 'Output format (json, text, or html)', 'json')
+  .action(
+    async (
+      baselinePath: string,
+      latestPath: string,
+      opts: { policy?: string; format?: string },
+    ) => {
+      try {
+        const format = parseFormat(opts.format);
+        const [baseLoaded, latestLoaded] = await Promise.all([
+          loadResultAndManifest(baselinePath),
+          loadResultAndManifest(latestPath),
+        ]);
+
+        const policyConfig = opts.policy
+          ? PolicyThresholdConfigSchema.parse(
+              JSON.parse(await readFile(opts.policy, 'utf8')),
+            )
+          : undefined;
+
+        const comparison = compareRuns({
+          baseline: baseLoaded.result,
+          latest: latestLoaded.result,
+          baselineMeta: toComparisonMeta(baseLoaded.result, baseLoaded.manifest),
+          latestMeta: toComparisonMeta(latestLoaded.result, latestLoaded.manifest),
+          ...(policyConfig ? { suppressions: policyConfig.suppressions } : {}),
+        });
+
+        const policyEval = evaluatePolicy({
+          result: latestLoaded.result,
+          ...(latestLoaded.manifest?.state
+            ? { runState: latestLoaded.manifest.state }
+            : {}),
+          comparison,
+          ...(policyConfig ? { policyConfig } : {}),
+        });
+
+        if (format === 'json') {
+          process.stdout.write(
+            `${formatCanonicalJsonReport({ comparison, policy: policyEval })}\n`,
+          );
+        } else if (format === 'html') {
+          process.stdout.write(
+            `${formatHtmlReport({
+              ...(latestLoaded.manifest ? { run: latestLoaded.manifest } : {}),
+              result: latestLoaded.result,
+              exitCode: policyEval.exitCode,
+              comparison,
+              notice: `Policy outcome: ${policyEval.outcome}`,
+            })}\n`,
+          );
+        } else {
+          const lines = [
+            `Comparison: ${comparison.baselineRunId} -> ${comparison.latestRunId}`,
+            `Comparable: ${comparison.comparable}`,
+            `Policy Outcome: ${policyEval.outcome} (exit ${policyEval.exitCode})`,
+            `Counts: new=${comparison.counts.new}, persisting=${comparison.counts.persisting}, resolved=${comparison.counts.resolved}, worsened=${comparison.counts.worsened}, suppressed=${comparison.counts.suppressed}, incomparable=${comparison.counts.incomparable}`,
+          ];
+          process.stdout.write(`${lines.join('\n')}\n`);
+        }
+        process.exitCode = policyEval.exitCode;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`Error: ${message}\n`);
+        process.exitCode =
+          err instanceof ConfigValidationError ||
+          (err instanceof Error && err.name === 'ZodError')
+            ? EXIT_CODES.INVALID_CONFIG
+            : EXIT_CODES.INFRA_OR_INCOMPLETE;
+      }
+    },
+  );
+
+program
+  .command('report')
+  .description('Render a standalone report from a run results.json file')
+  .argument('<resultsFile>', 'Path to results.json')
+  .option('-f, --format <format>', 'Output format (html, json, or text)', 'html')
+  .option('-o, --out <file>', 'Optional output file path')
+  .action(
+    async (
+      resultsPath: string,
+      opts: { format?: string; out?: string },
+    ) => {
+      try {
+        const format = parseFormat(opts.format ?? 'html');
+        const loaded = await loadResultAndManifest(resultsPath);
+
+        let rendered: string;
+        if (format === 'html') {
+          rendered = formatHtmlReport({
+            ...(loaded.manifest ? { run: loaded.manifest } : {}),
+            result: loaded.result,
+          });
+        } else if (format === 'json') {
+          rendered = formatCanonicalJsonReport({
+            ...(loaded.manifest ? { run: loaded.manifest } : {}),
+            result: loaded.result,
+          });
+        } else {
+          rendered = [
+            `Run ID: ${loaded.result.runId}`,
+            `Results: ${loaded.result.results.length}`,
+            `Findings: ${loaded.result.findings.length}`,
+            `Coverage: ${loaded.result.coverage.length}`,
+            `Artifacts: ${loaded.result.artifacts.length}`,
+          ].join('\n');
+        }
+
+        if (opts.out) {
+          await writeFile(opts.out, `${rendered}\n`, 'utf8');
+        } else {
+          process.stdout.write(`${rendered}\n`);
+        }
+        process.exitCode = EXIT_CODES.SUCCESS;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`Error: ${message}\n`);
+        process.exitCode =
+          err instanceof ConfigValidationError ||
+          (err instanceof Error && err.name === 'ZodError')
+            ? EXIT_CODES.INVALID_CONFIG
+            : EXIT_CODES.INFRA_OR_INCOMPLETE;
+      }
+    },
+  );
 
 await program.parseAsync(process.argv);
