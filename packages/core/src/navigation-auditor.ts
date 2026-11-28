@@ -94,12 +94,20 @@ export function createNavigationAuditor(): Auditor {
             requestsCount: snapshot.requests.length,
             responsesCount: snapshot.responses.length,
           }),
-          relativeKey: `evidence/navigation-${evidenceIdx}.json`,
+          hint: `navigation-${evidenceIdx}`,
           source: 'navigation',
           sourceVersion: NAVIGATION_RULE_VERSION,
         });
         artifacts.push(navEv);
         evidenceIds.push(navEv.id);
+
+        context.observations.pages.push({
+          url: targetId,
+          finalUrl: snapshot.finalUrl,
+          environment: env,
+          snapshot,
+          evidenceIds: [navEv.id],
+        });
 
         let screenshotBuf = snapshot.screenshot;
         if (!screenshotBuf && !okStatus && screenshotMode === 'on-failure') {
@@ -121,10 +129,9 @@ export function createNavigationAuditor(): Auditor {
             kind: 'screenshot',
             mime: 'image/png',
             content: screenshotBuf,
-            relativeKey: `evidence/screenshot-${evidenceIdx}-${env.viewport.width}x${env.viewport.height}.png`,
+            hint: `screenshot-${evidenceIdx}-${env.viewport.width}x${env.viewport.height}`,
             source: 'navigation',
             sourceVersion: NAVIGATION_RULE_VERSION,
-            redactionStatus: 'none',
           });
           artifacts.push(shotEv);
           evidenceIds.push(shotEv.id);
@@ -225,11 +232,13 @@ export function createNavigationAuditor(): Auditor {
         },
       });
 
+      context.observations.crawlLedger = discovery.ledger;
+
       const ledgerEv = await context.recordEvidence({
         kind: 'network-log',
         mime: 'application/json',
         content: JSON.stringify(discovery.ledger, null, 2),
-        relativeKey: 'evidence/crawl-ledger.json',
+        hint: 'crawl-ledger',
         source: 'crawler',
         sourceVersion: NAVIGATION_RULE_VERSION,
       });

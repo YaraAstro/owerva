@@ -59,8 +59,20 @@ export interface SanitizedResponseEntry {
 export interface MeasuredViewport {
   readonly width: number;
   readonly height: number;
+  readonly clientWidth: number;
   readonly scrollWidth: number;
   readonly scrollHeight: number;
+}
+
+export interface OverflowCandidate {
+  readonly selector: string;
+  readonly tagName: string;
+  readonly left: number;
+  readonly right: number;
+  readonly width: number;
+  readonly height: number;
+  readonly classification: 'confirmed' | 'ambiguous-intentional';
+  readonly reason: string;
 }
 
 export interface PageSnapshot {
@@ -69,6 +81,8 @@ export interface PageSnapshot {
   readonly status: number | null;
   readonly title: string;
   readonly viewport: MeasuredViewport;
+  readonly overflowCandidates: readonly OverflowCandidate[];
+  readonly documentHeaders: Readonly<Record<string, string>>;
   readonly anchors: readonly string[];
   readonly pageErrors: readonly string[];
   readonly consoleMessages: readonly SanitizedConsoleEntry[];
@@ -106,6 +120,36 @@ export function sanitizeTelemetryText(input: string): string {
   return `${cleaned.slice(0, MAX_LOG_TEXT_LENGTH)}...`;
 }
 
+function maskCookieAttributes(rawSetCookie: string): string {
+  return rawSetCookie
+    .split(/,(?=[^;,=\s]+=)/)
+    .map((cookie) => {
+      const parts = cookie.split(';').map((p) => p.trim());
+      const [nameVal, ...attrs] = parts;
+      const eqIdx = nameVal ? nameVal.indexOf('=') : -1;
+      const name = eqIdx > 0 ? nameVal!.slice(0, eqIdx).trim() : 'cookie';
+      return [ `${name}=[MASKED]`, ...attrs ].join('; ');
+    })
+    .join(', ');
+}
+
+function sanitizeDocumentHeaders(
+  rawHeaders: Record<string, string>,
+): Record<string, string> {
+  const sanitized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    const lower = key.toLowerCase();
+    if (lower === 'authorization' || lower === 'proxy-authorization' || lower === 'cookie') {
+      continue;
+    }
+    if (lower === 'set-cookie') {
+      sanitized[lower] = maskCookieAttributes(value);
+      continue;
+    }
+    sanitized[lower] = sanitizeTelemetryText(value);
+  }
+  return sanitized;
+}
 function sanitizeUrlForTelemetry(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
@@ -460,12 +504,115 @@ export async function openApprovedPage(
     }
 
     const title = await page.title();
-    const measuredViewport = await page.evaluate((): MeasuredViewport => ({
-      width: window.innerWidth,
-      height: window.innerHeight,
-      scrollWidth: document.documentElement?.scrollWidth ?? window.innerWidth,
-      scrollHeight: document.documentElement?.scrollHeight ?? window.innerHeight,
-    }));
+    const documentHeaders = navResponse
+      ? sanitizeDocumentHeaders(await navResponse.allHeaders().catch(() => ({})))
+      : {};
+
+    const layout = await page.evaluate(
+      (): {
+        viewport: MeasuredViewport;
+        overflowCandidates: OverflowCandidate[];
+      } => {
+        const docEl = document.documentElement;
+        const clientWidth = docEl?.clientWidth ?? window.innerWidth;
+        const scrollWidth = docEl?.scrollWidth ?? window.innerWidth;
+        const scrollHeight = docEl?.scrollHeight ?? window.innerHeight;
+        const measured: MeasuredViewport = {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          clientWidth,
+          scrollWidth,
+          scrollHeight,
+        };
+
+        const candidates: OverflowCandidate[] = [];
+        if (scrollWidth <= clientWidth + 2) {
+          return { viewport: measured, overflowCandidates: candidates };
+        }
+
+        const buildSelector = (el: Element): string => {
+          if (el.id) return `#${el.id}`;
+          const tag = el.tagName.toLowerCase();
+          const classes = Array.from(el.classList).slice(0, 2);
+          if (classes.length > 0) {
+            return `${tag}.${classes.join('.')}`;
+          }
+          const parent = el.parentElement;
+          if (!parent) return tag;
+          const siblings = Array.from(parent.children).filter(
+            (c) => c.tagName === el.tagName,
+          );
+          if (siblings.length <= 1) return `${buildSelector(parent)} > ${tag}`;
+          const index = siblings.indexOf(el) + 1;
+          return `${buildSelector(parent)} > ${tag}:nth-of-type(${index})`;
+        };
+
+        const isIntentionalContainer = (el: Element): string | null => {
+          let curr: Element | null = el;
+          while (curr && curr !== document.documentElement) {
+            const style = window.getComputedStyle(curr);
+            const overflowX = style.overflowX;
+            if (
+              (overflowX === 'auto' || overflowX === 'scroll') &&
+              curr.scrollWidth > curr.clientWidth
+            ) {
+              return 'Inside intentional horizontal scroll container';
+            }
+            const roleDesc = curr.getAttribute('aria-roledescription') ?? '';
+            const cls =
+              typeof curr.className === 'string' ? curr.className : '';
+            if (
+              roleDesc.toLowerCase() === 'carousel' ||
+              /\b(carousel|slider|swiper)\b/i.test(cls)
+            ) {
+              return 'Inside carousel/slider container';
+            }
+            if (
+              curr.getAttribute('aria-hidden') === 'true' ||
+              curr.hasAttribute('inert') ||
+              (style.position === 'fixed' &&
+                /\b(drawer|sidebar|offcanvas)\b/i.test(cls))
+            ) {
+              return 'Inside offscreen drawer or hidden/inert region';
+            }
+            curr = curr.parentElement;
+          }
+          return null;
+        };
+
+        const all = Array.from(document.querySelectorAll('body *'));
+        for (const el of all) {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') {
+            continue;
+          }
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) {
+            continue;
+          }
+          if (rect.right > clientWidth + 2 || rect.left < -2) {
+            const exclusionReason = isIntentionalContainer(el);
+            candidates.push({
+              selector: buildSelector(el),
+              tagName: el.tagName.toLowerCase(),
+              left: Math.round(rect.left * 100) / 100,
+              right: Math.round(rect.right * 100) / 100,
+              width: Math.round(rect.width * 100) / 100,
+              height: Math.round(rect.height * 100) / 100,
+              classification: exclusionReason
+                ? 'ambiguous-intentional'
+                : 'confirmed',
+              reason:
+                exclusionReason ??
+                `Element extends beyond clientWidth (${Math.round(rect.right)}px > ${clientWidth}px)`,
+            });
+            if (candidates.length >= 25) break;
+          }
+        }
+
+        return { viewport: measured, overflowCandidates: candidates };
+      },
+    );
 
     const anchors = await page.evaluate((): string[] => {
       const elements = Array.from(document.querySelectorAll('a[href]'));
@@ -489,7 +636,9 @@ export async function openApprovedPage(
         finalUrl: finalPolicyCheck.normalized,
         status: navResponse?.status() ?? null,
         title: sanitizeTelemetryText(title),
-        viewport: measuredViewport,
+        viewport: layout.viewport,
+        overflowCandidates: layout.overflowCandidates,
+        documentHeaders,
         anchors,
         pageErrors,
         consoleMessages,

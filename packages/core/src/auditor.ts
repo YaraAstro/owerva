@@ -1,14 +1,15 @@
 import type {
   ApprovedPageTarget,
   OpenApprovedPageResult,
+  PageSnapshot,
 } from '@owerva/browser';
+import type { CrawlLedgerSnapshot } from '@owerva/crawler';
 import type {
   AuditConfig,
   AuditResult,
   Environment,
   Evidence,
   EvidenceKind,
-  RedactionStatus,
 } from '@owerva/schema';
 import type {
   BudgetTracker,
@@ -28,10 +29,23 @@ export interface RecordEvidenceInput {
   readonly kind: EvidenceKind;
   readonly mime: string;
   readonly content: Buffer | string;
-  readonly relativeKey: string;
+  readonly relativeKey?: string;
+  readonly hint?: string;
   readonly source: string;
   readonly sourceVersion: string;
-  readonly redactionStatus?: RedactionStatus;
+}
+
+export interface ObservedPageEntry {
+  readonly url: string;
+  readonly finalUrl: string;
+  readonly environment: Environment;
+  readonly snapshot: PageSnapshot;
+  readonly evidenceIds: readonly string[];
+}
+
+export interface SharedObservations {
+  readonly pages: ObservedPageEntry[];
+  crawlLedger?: CrawlLedgerSnapshot;
 }
 
 export interface AuditorContext {
@@ -40,6 +54,7 @@ export interface AuditorContext {
   readonly targetUrl: string;
   readonly policy: ScopePolicy;
   readonly budget: BudgetTracker;
+  readonly observations: SharedObservations;
   fetch(
     url: string,
     options?: {

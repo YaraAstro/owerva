@@ -45,6 +45,27 @@ importers:
         specifier: 15.1.0
         version: 15.1.0
 
+  packages/auditors/discoverability:
+    dependencies:
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../schema
+
+  packages/auditors/responsive:
+    dependencies:
+      '@owerva/browser':
+        specifier: workspace:*
+        version: link:../../browser
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../schema
+
+  packages/auditors/security:
+    dependencies:
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../schema
+
   packages/browser:
     dependencies:
       '@owerva/schema':
@@ -71,6 +92,15 @@ importers:
 
   packages/core:
     dependencies:
+      '@owerva/auditor-discoverability':
+        specifier: workspace:*
+        version: link:../auditors/discoverability
+      '@owerva/auditor-responsive':
+        specifier: workspace:*
+        version: link:../auditors/responsive
+      '@owerva/auditor-security':
+        specifier: workspace:*
+        version: link:../auditors/security
       '@owerva/browser':
         specifier: workspace:*
         version: link:../browser
@@ -80,6 +110,9 @@ importers:
       '@owerva/crawler':
         specifier: workspace:*
         version: link:../crawler
+      '@owerva/evidence':
+        specifier: workspace:*
+        version: link:../evidence
       '@owerva/reporters':
         specifier: workspace:*
         version: link:../reporters
@@ -98,6 +131,12 @@ importers:
       '@owerva/scope':
         specifier: workspace:*
         version: link:../scope
+
+  packages/evidence:
+    dependencies:
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../schema
 
   packages/reporters:
     dependencies:
