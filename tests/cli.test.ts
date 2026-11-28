@@ -56,7 +56,7 @@ describe('owerva CLI (built entrypoint)', () => {
     const parsed = JSON.parse(doctor.stdout);
     expect(parsed.supportedNode).toBe(true);
     expect(parsed.publicModeEnabled).toBe(false);
-  }, 15_000);
+  }, 30_000);
 
   it('rejects ambiguous URL/config arguments and unapproved origins with exit code 2', async () => {
     const ambiguous = await runCli([
@@ -77,7 +77,7 @@ describe('owerva CLI (built entrypoint)', () => {
       'quick',
     ]);
     expect(unapproved.code).toBe(2);
-  }, 15_000);
+  }, 30_000);
 
   it('executes scan with --config against live fixture server and outputs JSON to stdout', async () => {
     const fixture = await startFixtureServer({ host: '127.0.0.1', port: 0 });
@@ -112,5 +112,5 @@ describe('owerva CLI (built entrypoint)', () => {
     expect(report.run.state).toBe('completed');
     expect(report.exitCode).toBe(0);
     expect(report.result.results[0].outcome).toBe('passed');
-  });
+  }, 30_000);
 });

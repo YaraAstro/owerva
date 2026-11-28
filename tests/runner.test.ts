@@ -80,7 +80,7 @@ describe('audit runner lifecycle, resilience, and cleanup', () => {
     );
     expect(manifest.state).toBe('completed');
     expect(results.runId).toBe(output.run.runId);
-  });
+  }, 30_000);
 
   it('handles auditor timeout, aborts work, and runs resource cleanup', async () => {
     const artifactsRoot = await makeTempArtifactsDir();

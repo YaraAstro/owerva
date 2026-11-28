@@ -34,7 +34,9 @@ import {
 } from './auditor.js';
 import { computeExitCode, EXIT_CODES, type ExitCode } from './exit-codes.js';
 import {
+  createAccessibilityAuditor,
   createDiscoverabilityAuditor,
+  createPerformanceAuditor,
   createResponsiveAuditor,
   createSecurityAuditor,
 } from './native-auditors.js';
@@ -45,6 +47,8 @@ export const AUDITOR_ALLOWLIST: Readonly<Record<string, () => Auditor>> = {
   responsive: createResponsiveAuditor,
   security: createSecurityAuditor,
   discoverability: createDiscoverabilityAuditor,
+  accessibility: createAccessibilityAuditor,
+  performance: createPerformanceAuditor,
 };
 
 function selectAllowedAuditors(requested: readonly string[]): Auditor[] {
