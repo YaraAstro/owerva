@@ -18,6 +18,13 @@ export interface ApprovedPageTarget {
   readonly timeoutMs?: number;
   readonly captureScreenshot?: boolean;
   readonly fullPageScreenshot?: boolean;
+  readonly onPageReady?: (page: Page) => Promise<void>;
+}
+
+export type { Page as PlaywrightPage };
+
+export function getChromiumExecutablePath(): string {
+  return chromium.executablePath();
 }
 
 export interface BrowserLauncher {
@@ -620,6 +627,10 @@ export async function openApprovedPage(
         .map((el) => el.getAttribute('href'))
         .filter((href): href is string => typeof href === 'string' && href.trim().length > 0);
     });
+
+    if (normalizedTarget.onPageReady) {
+      await normalizedTarget.onPageReady(page);
+    }
 
     let screenshot: Buffer | undefined;
     if (captureScreenshot) {

@@ -1,4 +1,13 @@
 import {
+  AXE_ADAPTER_VERSION,
+  runAxeAudit,
+} from '@owerva/adapter-axe';
+import {
+  LIGHTHOUSE_ADAPTER_VERSION,
+  runLighthouseAudit,
+} from '@owerva/adapter-lighthouse';
+import { getChromiumExecutablePath } from '@owerva/browser';
+import {
   DISC_RULE_VERSION,
   RULE_BROKEN_LINKS,
   RULE_TITLE,
@@ -315,6 +324,160 @@ export function createDiscoverabilityAuditor(): Auditor {
         findings: [...titleOut.findings, ...linksOut.findings],
         coverage: [...titleOut.coverage, ...linksOut.coverage],
         artifacts: [],
+      };
+    },
+  };
+}
+
+export function createAccessibilityAuditor(): Auditor {
+  return {
+    id: 'accessibility',
+    version: AXE_ADAPTER_VERSION,
+
+    plan(context): PlannedCheck[] {
+      const env = defaultEnvironments(context)[0]!;
+      return [
+        {
+          ruleId: 'OWERVA-A11Y-SCAN',
+          ruleVersion: AXE_ADAPTER_VERSION,
+          targetId: context.targetUrl,
+          environment: env,
+        },
+      ];
+    },
+
+    async run(context, signal) {
+      const env = defaultEnvironments(context)[0]!;
+      const collectedArtifacts: Evidence[] = [];
+
+      const res = await runAxeAudit({
+        runId: context.runId,
+        targetUrl: context.targetUrl,
+        environment: env,
+        scope: {
+          policy: context.policy,
+          budget: context.budget,
+        },
+        captureScreenshot: context.config.evidence.screenshots === 'always',
+        recordEvidence: async (evInput) => {
+          const ev = await context.recordEvidence(evInput);
+          collectedArtifacts.push(ev);
+          return ev;
+        },
+        signal,
+      });
+
+      if (res.outcome !== 'completed') {
+        return {
+          runId: context.runId,
+          results: [
+            {
+              ruleId: 'OWERVA-A11Y-SCAN',
+              ruleVersion: AXE_ADAPTER_VERSION,
+              targetId: context.targetUrl,
+              outcome: res.outcome,
+              evidenceIds: [],
+              reason: res.reason,
+            },
+          ],
+          findings: [],
+          coverage: [
+            {
+              targetId: context.targetUrl,
+              ruleId: 'OWERVA-A11Y-SCAN',
+              environment: env,
+              planned: true,
+              outcome: res.outcome,
+              reason: res.reason,
+            },
+          ],
+          artifacts: collectedArtifacts,
+        };
+      }
+
+      return {
+        runId: context.runId,
+        results: [...res.normalized.results],
+        findings: [...res.normalized.findings],
+        coverage: [...res.normalized.coverage],
+        artifacts: collectedArtifacts,
+      };
+    },
+  };
+}
+
+const PERF_RULE_IDS = [
+  'OWERVA-PERF-LCP',
+  'OWERVA-PERF-CLS',
+  'OWERVA-PERF-FCP',
+  'OWERVA-PERF-TBT',
+  'OWERVA-PERF-TTFB',
+] as const;
+
+export function createPerformanceAuditor(): Auditor {
+  return {
+    id: 'performance',
+    version: LIGHTHOUSE_ADAPTER_VERSION,
+
+    plan(context): PlannedCheck[] {
+      const env = defaultEnvironments(context)[0]!;
+      return PERF_RULE_IDS.map((ruleId) => ({
+        ruleId,
+        ruleVersion: LIGHTHOUSE_ADAPTER_VERSION,
+        targetId: context.targetUrl,
+        environment: env,
+      }));
+    },
+
+    async run(context, signal) {
+      const env = defaultEnvironments(context)[0]!;
+      const collectedArtifacts: Evidence[] = [];
+
+      const res = await runLighthouseAudit({
+        runId: context.runId,
+        targetUrl: context.targetUrl,
+        environment: env,
+        policy: context.policy,
+        budget: context.budget,
+        chromePath: getChromiumExecutablePath(),
+        recordEvidence: async (evInput) => {
+          const ev = await context.recordEvidence(evInput);
+          collectedArtifacts.push(ev);
+          return ev;
+        },
+        signal,
+      });
+
+      if (res.outcome !== 'completed') {
+        return {
+          runId: context.runId,
+          results: PERF_RULE_IDS.map((ruleId) => ({
+            ruleId,
+            ruleVersion: LIGHTHOUSE_ADAPTER_VERSION,
+            targetId: context.targetUrl,
+            outcome: res.outcome,
+            evidenceIds: [],
+            reason: res.reason,
+          })),
+          findings: [],
+          coverage: PERF_RULE_IDS.map((ruleId) => ({
+            targetId: context.targetUrl,
+            ruleId,
+            environment: env,
+            planned: true,
+            outcome: res.outcome,
+            reason: res.reason,
+          })),
+          artifacts: collectedArtifacts,
+        };
+      }
+
+      return {
+        runId: context.runId,
+        results: [...res.normalized.results],
+        findings: [...res.normalized.findings],
+        coverage: [...res.normalized.coverage],
+        artifacts: collectedArtifacts,
       };
     },
   };
