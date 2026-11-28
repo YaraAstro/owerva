@@ -1,4 +1,8 @@
 import type {
+  ApprovedPageTarget,
+  OpenApprovedPageResult,
+} from '@owerva/browser';
+import type {
   AuditConfig,
   AuditResult,
   Environment,
@@ -7,8 +11,10 @@ import type {
   RedactionStatus,
 } from '@owerva/schema';
 import type {
+  BudgetTracker,
   ConstrainedFetchResult,
   RequestCategory,
+  ScopePolicy,
 } from '@owerva/scope';
 
 export interface PlannedCheck {
@@ -32,6 +38,8 @@ export interface AuditorContext {
   readonly runId: string;
   readonly config: Readonly<AuditConfig>;
   readonly targetUrl: string;
+  readonly policy: ScopePolicy;
+  readonly budget: BudgetTracker;
   fetch(
     url: string,
     options?: {
@@ -40,6 +48,10 @@ export interface AuditorContext {
       headers?: Record<string, string>;
     },
   ): Promise<ConstrainedFetchResult>;
+  openPage(
+    target: string | ApprovedPageTarget,
+    signal?: AbortSignal,
+  ): Promise<OpenApprovedPageResult>;
   recordEvidence(input: RecordEvidenceInput): Promise<Evidence>;
   registerResourceCleanup(cleanup: () => Promise<void> | void): void;
 }

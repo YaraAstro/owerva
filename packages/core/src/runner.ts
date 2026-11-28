@@ -1,6 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  openApprovedPage,
+  type BrowserLauncher,
+} from '@owerva/browser';
 import { saveConfigSnapshot, type ResolvedConfig } from '@owerva/config';
 import {
   AuditResult,
@@ -22,13 +26,13 @@ import {
   type ScopePolicyOptions,
 } from '@owerva/scope';
 import {
-  createFixtureStubAuditor,
   type Auditor,
   type AuditorContext,
   type PlannedCheck,
   type RecordEvidenceInput,
 } from './auditor.js';
 import { computeExitCode, EXIT_CODES, type ExitCode } from './exit-codes.js';
+import { createNavigationAuditor } from './navigation-auditor.js';
 
 export const TOOL_VERSION = '0.1.0';
 
@@ -41,6 +45,7 @@ export interface RunAuditOptions {
   readonly scopePolicyOptions?: ScopePolicyOptions;
   readonly resolver?: DnsResolver;
   readonly transport?: PinnedTransport;
+  readonly browserLauncher?: BrowserLauncher;
   readonly onEvent?: (event: RunEvent) => void;
 }
 
@@ -153,6 +158,7 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     scopePolicyOptions,
     resolver,
     transport,
+    browserLauncher,
     onEvent,
   } = options;
   const config = resolvedConfig.config;
@@ -269,10 +275,9 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     await emitEvent('discover', `Discovering target ${targetCheck.normalized}`);
 
     const activeAuditors: readonly Auditor[] = options.auditors ?? [
-      createFixtureStubAuditor(),
+      createNavigationAuditor(),
     ];
     const isStubCoverageOnly =
-      options.auditors === undefined &&
       activeAuditors.length === 1 &&
       activeAuditors[0]?.id === 'fixture-stub';
 
@@ -280,6 +285,8 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
       runId,
       config,
       targetUrl: targetCheck.normalized,
+      policy,
+      budget,
       fetch: (url, fetchOpts) =>
         constrainedFetch(url, {
           policy,
@@ -290,6 +297,17 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
           ...(resolver ? { resolver } : {}),
           ...(transport ? { transport } : {}),
         }),
+      openPage: (target, pageSignal) =>
+        openApprovedPage(
+          target,
+          {
+            policy,
+            budget,
+            ...(resolver ? { resolver } : {}),
+            ...(browserLauncher ? { browserLauncher } : {}),
+          },
+          pageSignal,
+        ),
       recordEvidence: async (input: RecordEvidenceInput) => {
         evidenceCounter += 1;
         const buf =

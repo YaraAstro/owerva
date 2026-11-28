@@ -1,0 +1,232 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { openApprovedPage, type BrowserLauncher } from '../packages/browser/dist/index.js';
+import { loadConfigFromString } from '../packages/config/dist/index.js';
+import { EXIT_CODES, runAudit } from '../packages/core/dist/index.js';
+import { BudgetTracker, createScopePolicy } from '../packages/scope/dist/index.js';
+import { startFixtureServer, startSinkServer } from '../fixtures/web/server.mjs';
+
+const tempDirs: string[] = [];
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  await Promise.all(cleanups.splice(0).map((fn) => fn()));
+  await Promise.all(
+    tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
+  );
+});
+
+async function makeTempArtifactsDir() {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'owerva-browser-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+describe('browser session, crawler integration, and failure handling', () => {
+  it('opens an approved fixture page at 375x812 with chromiumSandbox, reads title, viewport, and optional screenshot', async () => {
+    const fixture = await startFixtureServer({ host: '127.0.0.1', port: 0 });
+    cleanups.push(fixture.close);
+
+    const resolved = loadConfigFromString(
+      JSON.stringify({
+        version: 1,
+        profile: 'fixture',
+        target: { baseUrl: `${fixture.origin}/overflow` },
+        scope: {
+          mode: 'fixture',
+          allowedOrigins: [fixture.origin],
+        },
+      }),
+      { format: 'json' },
+    );
+    const policy = createScopePolicy(resolved.config)!;
+    const budget = new BudgetTracker(resolved.config.scope);
+
+    // Without captureScreenshot -> no screenshot buffer
+    const noShot = await openApprovedPage(
+      {
+        url: `${fixture.origin}/overflow`,
+        viewport: { width: 375, height: 812 },
+        captureScreenshot: false,
+      },
+      { policy, budget },
+    );
+    expect(noShot.outcome).toBe('completed');
+    if (noShot.outcome === 'completed') {
+      expect(noShot.snapshot.title).toBe('Fixture');
+      expect(noShot.snapshot.viewport.width).toBe(375);
+      expect(noShot.snapshot.viewport.height).toBe(812);
+      expect(noShot.snapshot.viewport.scrollWidth).toBeGreaterThan(375);
+      expect(noShot.snapshot.screenshot).toBeUndefined();
+    }
+
+    // With captureScreenshot -> PNG buffer returned
+    const withShot = await openApprovedPage(
+      {
+        url: `${fixture.origin}/good`,
+        viewport: { width: 375, height: 812 },
+        captureScreenshot: true,
+      },
+      { policy, budget },
+    );
+    expect(withShot.outcome).toBe('completed');
+    if (withShot.outcome === 'completed') {
+      expect(withShot.snapshot.screenshot).toBeInstanceOf(Buffer);
+      expect(withShot.snapshot.screenshot!.byteLength).toBeGreaterThan(100);
+    }
+  }, 15_000);
+
+  it('blocks off-scope redirects and prevents traffic from reaching the sink server', async () => {
+    const sink = await startSinkServer({ host: '127.0.0.1', port: 0 });
+    cleanups.push(sink.close);
+    const fixture = await startFixtureServer({
+      host: '127.0.0.1',
+      port: 0,
+      sinkOrigin: sink.origin,
+    });
+    cleanups.push(fixture.close);
+
+    const resolved = loadConfigFromString(
+      JSON.stringify({
+        version: 1,
+        profile: 'fixture',
+        target: { baseUrl: `${fixture.origin}/redirect-sink` },
+        scope: {
+          mode: 'fixture',
+          allowedOrigins: [fixture.origin],
+        },
+      }),
+      { format: 'json' },
+    );
+    const policy = createScopePolicy(resolved.config)!;
+    const budget = new BudgetTracker(resolved.config.scope);
+
+    const result = await openApprovedPage(
+      { url: `${fixture.origin}/redirect-sink` },
+      { policy, budget },
+    );
+
+    expect(result.outcome).toBe('not-tested');
+    expect(sink.requests).toHaveLength(0);
+  }, 15_000);
+
+  it('runs fixture profile with navigation only against loop fixture, recording ledger and screenshot', async () => {
+    const fixture = await startFixtureServer({ host: '127.0.0.1', port: 0 });
+    cleanups.push(fixture.close);
+    const artifactsRoot = await makeTempArtifactsDir();
+
+    const resolved = loadConfigFromString(
+      JSON.stringify({
+        version: 1,
+        profile: 'fixture',
+        target: { baseUrl: `${fixture.origin}/loop-a` },
+        scope: {
+          mode: 'fixture',
+          allowedOrigins: [fixture.origin],
+          maxPages: 5,
+          maxDepth: 3,
+        },
+        evidence: { screenshots: 'always' },
+      }),
+      { format: 'json' },
+    );
+
+    expect(resolved.config.auditors).toEqual(['navigation']);
+
+    const output = await runAudit({
+      resolvedConfig: resolved,
+      artifactsRoot,
+    });
+
+    expect(output.run.state).toBe('completed');
+    expect(output.exitCode).toBe(EXIT_CODES.SUCCESS);
+    // Fixture profile selects navigation only -> no unimplemented auditors
+    expect(output.result.coverage.every((c) => c.ruleId === 'navigation.page-load')).toBe(true);
+    expect(output.result.results.every((r) => r.outcome === 'passed')).toBe(true);
+
+    // Screenshot evidence recorded
+    const screenshots = output.result.artifacts.filter((a) => a.kind === 'screenshot');
+    expect(screenshots.length).toBeGreaterThanOrEqual(2);
+
+    // Crawl ledger recorded and deduplicated loop-a <-> loop-b
+    const ledgerArtifact = output.result.artifacts.find((a) =>
+      a.relativeKey.endsWith('crawl-ledger.json'),
+    );
+    expect(ledgerArtifact).toBeDefined();
+    const ledger = JSON.parse(
+      await readFile(path.join(output.artifactDir, ledgerArtifact!.relativeKey), 'utf8'),
+    );
+    expect(ledger.counts.discovered).toBe(2);
+    expect(ledger.counts.tested).toBe(2);
+  }, 20_000);
+
+  it('prevents further requests when request budget is exhausted', async () => {
+    const fixture = await startFixtureServer({ host: '127.0.0.1', port: 0 });
+    cleanups.push(fixture.close);
+
+    const resolved = loadConfigFromString(
+      JSON.stringify({
+        version: 1,
+        profile: 'fixture',
+        target: { baseUrl: `${fixture.origin}/loop-a` },
+        scope: {
+          mode: 'fixture',
+          allowedOrigins: [fixture.origin],
+          maxPages: 5,
+          maxDepth: 2,
+          maxRequests: 1,
+        },
+      }),
+      { format: 'json' },
+    );
+    const policy = createScopePolicy(resolved.config)!;
+    const budget = new BudgetTracker(resolved.config.scope);
+
+    const first = await openApprovedPage(
+      { url: `${fixture.origin}/loop-a` },
+      { policy, budget },
+    );
+    expect(first.outcome).toBe('completed');
+
+    const second = await openApprovedPage(
+      { url: `${fixture.origin}/loop-b` },
+      { policy, budget },
+    );
+    expect(second.outcome).toBe('not-tested');
+    expect(budget.snapshot().requests).toBe(1);
+  }, 15_000);
+
+  it('produces failed/scanner-error rather than pass on simulated browser crash', async () => {
+    const artifactsRoot = await makeTempArtifactsDir();
+    const crashingLauncher: BrowserLauncher = {
+      launch: async () => {
+        throw new Error('Simulated Chromium process crash (SIGSEGV)');
+      },
+    };
+
+    const resolved = loadConfigFromString(
+      JSON.stringify({
+        version: 1,
+        profile: 'fixture',
+        target: { baseUrl: 'http://127.0.0.1:4173/good' },
+        scope: {
+          mode: 'fixture',
+          allowedOrigins: ['http://127.0.0.1:4173'],
+        },
+      }),
+      { format: 'json' },
+    );
+
+    const output = await runAudit({
+      resolvedConfig: resolved,
+      artifactsRoot,
+      browserLauncher: crashingLauncher,
+    });
+
+    expect(output.exitCode).toBe(EXIT_CODES.INFRA_OR_INCOMPLETE);
+    expect(output.result.results[0]?.outcome).toBe('scanner-error');
+    expect(output.result.results[0]?.reason).toContain('Simulated Chromium process crash');
+  });
+});
