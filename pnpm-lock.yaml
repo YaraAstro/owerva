@@ -41,6 +41,18 @@ importers:
       '@owerva/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@owerva/findings':
+        specifier: workspace:*
+        version: link:../../packages/findings
+      '@owerva/policy':
+        specifier: workspace:*
+        version: link:../../packages/policy
+      '@owerva/reporters':
+        specifier: workspace:*
+        version: link:../../packages/reporters
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       commander:
         specifier: 15.1.0
         version: 15.1.0
@@ -183,8 +195,29 @@ importers:
         specifier: workspace:*
         version: link:../schema
 
+  packages/findings:
+    dependencies:
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/policy:
+    dependencies:
+      '@owerva/findings':
+        specifier: workspace:*
+        version: link:../findings
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../schema
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   packages/reporters:
     dependencies:
+      '@owerva/findings':
+        specifier: workspace:*
+        version: link:../findings
       '@owerva/schema':
         specifier: workspace:*
         version: link:../schema

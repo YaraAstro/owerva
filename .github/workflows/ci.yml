@@ -1,0 +1,94 @@
+name: CI (Fixture & Local Alpha Gate)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df2991f7f222e4898b00d66ddda # v4.1.0
+        with:
+          version: 10.18.3
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium (Linux with OS deps)
+        if: runner.os == 'Linux'
+        run: pnpm --filter @owerva/browser exec playwright install --with-deps chromium
+
+      - name: Install Playwright Chromium (Windows)
+        if: runner.os == 'Windows'
+        run: pnpm --filter @owerva/browser exec playwright install chromium
+
+      - name: Build workspace
+        run: pnpm build
+
+      - name: Typecheck workspace
+        run: pnpm typecheck
+
+      - name: Lint workspace
+        run: pnpm lint
+
+      - name: Run test suite
+        run: pnpm test
+
+      - name: Run local fixture scan (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          node fixtures/web/server.mjs &
+          FIXTURE_PID=$!
+          trap "kill $FIXTURE_PID || true" EXIT
+          sleep 1
+          node apps/cli/dist/index.js scan http://127.0.0.1:4173/good --profile fixture --format json > fixture-scan-report.json
+
+      - name: Run local fixture scan (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath node -ArgumentList "fixtures/web/server.mjs" -PassThru -NoNewWindow
+          try {
+            Start-Sleep -Seconds 1
+            node apps/cli/dist/index.js scan http://127.0.0.1:4173/good --profile fixture --format json | Set-Content -Path fixture-scan-report.json -Encoding utf8
+          } finally {
+            if ($proc -and !$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Upload sanitized fixture artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e2a7e6507e09d3224860732518c3 # v4.6.2
+        with:
+          name: fixture-artifacts-${{ matrix.os }}
+          path: |
+            artifacts/**
+            fixture-scan-report.json
+          retention-days: 7
+          if-no-files-found: warn
