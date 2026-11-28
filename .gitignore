@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.next/
+artifacts/
+coverage/
+.env*
+!.env.example
+*.sqlite*
+
+# Local test credentials and secrets
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*.json
+*.local.json
+.secrets/
