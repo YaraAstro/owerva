@@ -7,16 +7,16 @@
 
 ## Root `devDependencies` (exact pinned versions)
 
-| Package | Version |
-| --- | --- |
-| `@eslint/js` | `10.0.1` |
-| `@types/node` | `26.6.11` |
-| `eslint` | `10.16.0` |
-| `globals` | `17.14.0` |
-| `prettier` | `3.10.1` |
-| `typescript` | `7.0.2` |
-| `typescript-eslint` | `8.74.0` |
-| `vitest` | `5.1.2` |
+| Package             | Version   |
+| ------------------- | --------- |
+| `@eslint/js`        | `10.0.1`  |
+| `@types/node`       | `26.6.11` |
+| `eslint`            | `10.16.0` |
+| `globals`           | `17.14.0` |
+| `prettier`          | `3.10.1`  |
+| `typescript`        | `6.0.3`   |
+| `typescript-eslint` | `8.74.0`  |
+| `vitest`            | `5.1.2`   |
 
 ## Workspace Conventions
 

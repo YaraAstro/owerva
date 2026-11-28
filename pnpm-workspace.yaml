@@ -1,8 +1,8 @@
 packages:
-  - 'apps/*'
-  - 'packages/*'
-  - 'packages/auditors/*'
-  - 'packages/adapters/*'
-  - 'workers/*'
-  - 'integrations/*'
-  - 'fixtures/*'
+  - "apps/*"
+  - "packages/*"
+  - "packages/auditors/*"
+  - "packages/adapters/*"
+  - "workers/*"
+  - "integrations/*"
+  - "fixtures/*"
