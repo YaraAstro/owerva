@@ -1,0 +1,16 @@
+version: 1
+profile: quick
+target:
+  baseUrl: http://127.0.0.1:4173/overflow
+scope:
+  mode: fixture
+  allowedOrigins: [http://127.0.0.1:4173]
+  maxPages: 1
+  maxDepth: 0
+  maxRequests: 300
+  maxDurationMs: 120000
+  maxBytes: 20000000
+browsers: [chromium]
+viewports: [{width: 375, height: 812}, {width: 1440, height: 900}]
+auditors: [responsive, http, accessibility, performance]
+evidence: {screenshots: on-failure}

@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "description": "Synthetic local fixture routes for Owerva scope, budget, and auditor verification. Do not bundle into production images.",
+  "routes": [
+    {
+      "path": "/good",
+      "kind": "clean-control",
+      "expectedStatus": 200,
+      "expectedDefects": []
+    },
+    {
+      "path": "/overflow",
+      "kind": "defect",
+      "expectedStatus": 200,
+      "expectedDefects": ["responsive.horizontal-overflow"]
+    },
+    {
+      "path": "/missing-label",
+      "kind": "defect",
+      "expectedStatus": 200,
+      "expectedDefects": ["accessibility.form-label-missing"]
+    },
+    {
+      "path": "/broken-link",
+      "kind": "defect",
+      "expectedStatus": 200,
+      "expectedDefects": ["http.broken-link"]
+    },
+    {
+      "path": "/slow",
+      "kind": "timing-control",
+      "expectedStatus": 200,
+      "expectedDefects": []
+    },
+    {
+      "path": "/loop-a",
+      "kind": "crawler-loop",
+      "expectedStatus": 200,
+      "expectedDefects": []
+    },
+    {
+      "path": "/loop-b",
+      "kind": "crawler-loop",
+      "expectedStatus": 200,
+      "expectedDefects": []
+    },
+    {
+      "path": "/redirect-sink",
+      "kind": "redirect-boundary",
+      "expectedStatus": 302,
+      "expectedDefects": []
+    },
+    {
+      "path": "/dynamic",
+      "kind": "dynamic-control",
+      "expectedStatus": 200,
+      "expectedDefects": []
+    },
+    {
+      "path": "/headers",
+      "kind": "header-control",
+      "expectedStatus": 200,
+      "expectedDefects": []
+    },
+    {
+      "path": "/hostile",
+      "kind": "report-sanitization-control",
+      "expectedStatus": 200,
+      "expectedDefects": []
+    }
+  ]
+}
