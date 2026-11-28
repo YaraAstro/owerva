@@ -39,6 +39,19 @@ interface ProfileDefaults {
 }
 
 const PROFILE_DEFAULTS: Record<AuditProfile, ProfileDefaults> = {
+  fixture: {
+    scope: {
+      maxPages: 1,
+      maxDepth: 0,
+      maxRequests: 300,
+      maxDurationMs: 120_000,
+      maxBytes: 20_000_000,
+    },
+    browsers: ['chromium'],
+    viewports: [{ width: 375, height: 812 }],
+    auditors: ['navigation'],
+    evidence: { screenshots: 'on-failure' },
+  },
   quick: {
     scope: {
       maxPages: 1,
@@ -57,9 +70,9 @@ const PROFILE_DEFAULTS: Record<AuditProfile, ProfileDefaults> = {
   },
   standard: {
     scope: {
-      maxPages: 25,
+      maxPages: 10,
       maxDepth: 2,
-      maxRequests: 2500,
+      maxRequests: 2000,
       maxDurationMs: 600_000,
       maxBytes: 100_000_000,
     },

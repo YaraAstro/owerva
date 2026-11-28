@@ -14,7 +14,9 @@
         "build": "tsc -p tsconfig.json"
     },
     "dependencies": {
+        "@owerva/browser": "workspace:*",
         "@owerva/config": "workspace:*",
+        "@owerva/crawler": "workspace:*",
         "@owerva/reporters": "workspace:*",
         "@owerva/schema": "workspace:*",
         "@owerva/scope": "workspace:*"

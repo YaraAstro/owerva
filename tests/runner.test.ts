@@ -56,7 +56,7 @@ describe('audit runner lifecycle, resilience, and cleanup', () => {
 
     expect(output.run.state).toBe('completed');
     expect(output.exitCode).toBe(EXIT_CODES.SUCCESS);
-    expect(output.isStubCoverageOnly).toBe(true);
+    expect(output.isStubCoverageOnly).toBe(false);
     expect(output.result.results[0]?.outcome).toBe('passed');
 
     // Requested real auditors are marked not-tested, never passed

@@ -6,6 +6,7 @@ export const BrowserName = z.enum(['chromium', 'firefox', 'webkit']);
 export type BrowserName = z.infer<typeof BrowserName>;
 
 export const AuditorName = z.enum([
+  'navigation',
   'responsive',
   'http',
   'accessibility',
@@ -16,7 +17,7 @@ export type AuditorName = z.infer<typeof AuditorName>;
 export const AuditMode = z.enum(['fixture', 'local', 'staging', 'production']);
 export type AuditMode = z.infer<typeof AuditMode>;
 
-export const AuditProfile = z.enum(['quick', 'standard', 'deep']);
+export const AuditProfile = z.enum(['fixture', 'quick', 'standard', 'deep']);
 export type AuditProfile = z.infer<typeof AuditProfile>;
 
 export const ScreenshotMode = z.enum(['never', 'on-failure', 'always']);
