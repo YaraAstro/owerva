@@ -1,4 +1,11 @@
-import type { AuditResult, AuditRun, Finding, Severity } from '@owerva/schema';
+import type {
+  AuditResult,
+  AuditRun,
+  BrowserName,
+  Finding,
+  Severity,
+  Viewport,
+} from '@owerva/schema';
 import {
   computeFindingFingerprint,
   normalizeTargetForFingerprint,
@@ -12,11 +19,68 @@ export type ComparisonCategory =
   | 'suppressed'
   | 'incomparable';
 
+export interface RunComparableSettings {
+  readonly browsers?: readonly BrowserName[];
+  readonly viewports?: readonly Viewport[];
+  readonly scale?: number;
+  readonly locale?: string;
+  readonly timezoneId?: string;
+}
+
+export interface VisualComparisonScreenshots {
+  readonly before?: string;
+  readonly after?: string;
+  readonly diff?: string;
+}
+
+export interface VisualComparisonCoverage {
+  readonly totalPixels: number;
+  readonly maskedPixels: number;
+  readonly comparablePixels: number;
+  readonly changedPixels: number;
+}
+
+export interface VisualComparisonEntry {
+  readonly target: string;
+  readonly scenario: string;
+  readonly state: string;
+  readonly comparable: boolean;
+  readonly incomparabilityReasons: readonly string[];
+  readonly outcome:
+    | 'passed'
+    | 'manual-review'
+    | 'incomparable'
+    | 'not-tested'
+    | 'scanner-error';
+  readonly changedPixelRatio?: number;
+  readonly screenshots: VisualComparisonScreenshots;
+  readonly comparableSettings: {
+    readonly browser: BrowserName;
+    readonly browserVersion?: string;
+    readonly viewport: Viewport;
+    readonly scale: number;
+    readonly locale: string;
+    readonly timezoneId: string;
+  };
+  readonly coverage?: VisualComparisonCoverage;
+}
+
+export interface RunCoverageComparisonSummary {
+  readonly baselineCount: number;
+  readonly latestCount: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly manualReview: number;
+  readonly notTested: number;
+  readonly scannerError: number;
+}
+
 export interface RunComparisonMetadata {
   readonly runId: string;
   readonly toolVersion?: string;
   readonly configDigest?: string;
   readonly state?: AuditRun['state'];
+  readonly settings?: RunComparableSettings;
 }
 
 export interface SuppressionEntry {
@@ -42,6 +106,12 @@ export interface ComparisonReport {
   readonly incomparabilityReasons: readonly string[];
   readonly counts: Readonly<Record<ComparisonCategory, number>>;
   readonly items: readonly ComparedFindingItem[];
+  readonly coverage: RunCoverageComparisonSummary;
+  readonly comparableSettings?: {
+    readonly baseline?: RunComparableSettings;
+    readonly latest?: RunComparableSettings;
+  };
+  readonly visualComparisons?: readonly VisualComparisonEntry[];
 }
 
 export interface CompareRunsInput {
@@ -50,6 +120,7 @@ export interface CompareRunsInput {
   readonly baselineMeta?: RunComparisonMetadata;
   readonly latestMeta?: RunComparisonMetadata;
   readonly suppressions?: readonly SuppressionEntry[];
+  readonly visualComparisons?: readonly VisualComparisonEntry[];
   readonly now?: Date;
 }
 
@@ -120,6 +191,7 @@ export function compareRuns(input: CompareRunsInput): ComparisonReport {
     baselineMeta,
     latestMeta,
     suppressions = [],
+    visualComparisons,
     now = new Date(),
   } = input;
 
@@ -152,6 +224,39 @@ export function compareRuns(input: CompareRunsInput): ComparisonReport {
     incomparabilityReasons.push(
       `Latest run ended in incomplete state '${latestMeta.state}'`,
     );
+  }
+  if (baselineMeta?.settings && latestMeta?.settings) {
+    const b = baselineMeta.settings;
+    const l = latestMeta.settings;
+    if (b.scale !== undefined && l.scale !== undefined && b.scale !== l.scale) {
+      incomparabilityReasons.push(`Scale changed (${b.scale} -> ${l.scale})`);
+    }
+    if (b.locale && l.locale && b.locale !== l.locale) {
+      incomparabilityReasons.push(`Locale changed (${b.locale} -> ${l.locale})`);
+    }
+    if (b.timezoneId && l.timezoneId && b.timezoneId !== l.timezoneId) {
+      incomparabilityReasons.push(
+        `Timezone changed (${b.timezoneId} -> ${l.timezoneId})`,
+      );
+    }
+    if (
+      b.viewports &&
+      l.viewports &&
+      JSON.stringify(b.viewports) !== JSON.stringify(l.viewports)
+    ) {
+      incomparabilityReasons.push('Viewport dimensions changed between runs');
+    }
+  }
+  if (visualComparisons) {
+    for (const vc of visualComparisons) {
+      if (!vc.comparable) {
+        for (const reason of vc.incomparabilityReasons) {
+          incomparabilityReasons.push(
+            `Visual [${vc.scenario}/${vc.state}]: ${reason}`,
+          );
+        }
+      }
+    }
   }
 
   const suppressionByFp = new Map<string, SuppressionEntry>();
@@ -276,6 +381,18 @@ export function compareRuns(input: CompareRunsInput): ComparisonReport {
     }
   }
 
+  const coverageSummary: RunCoverageComparisonSummary = {
+    baselineCount: baseline.coverage.length,
+    latestCount: latest.coverage.length,
+    passed: latest.coverage.filter((c) => c.outcome === 'passed').length,
+    failed: latest.coverage.filter((c) => c.outcome === 'failed').length,
+    manualReview: latest.coverage.filter((c) => c.outcome === 'manual-review')
+      .length,
+    notTested: latest.coverage.filter((c) => c.outcome === 'not-tested').length,
+    scannerError: latest.coverage.filter((c) => c.outcome === 'scanner-error')
+      .length,
+  };
+
   return {
     baselineRunId: baseline.runId,
     latestRunId: latest.runId,
@@ -283,5 +400,17 @@ export function compareRuns(input: CompareRunsInput): ComparisonReport {
     incomparabilityReasons,
     counts,
     items,
+    coverage: coverageSummary,
+    ...(baselineMeta?.settings || latestMeta?.settings
+      ? {
+          comparableSettings: {
+            ...(baselineMeta?.settings
+              ? { baseline: baselineMeta.settings }
+              : {}),
+            ...(latestMeta?.settings ? { latest: latestMeta.settings } : {}),
+          },
+        }
+      : {}),
+    ...(visualComparisons ? { visualComparisons } : {}),
   };
 }
