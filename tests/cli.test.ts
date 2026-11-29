@@ -49,7 +49,7 @@ describe('owerva CLI (built entrypoint)', () => {
 
     const version = await runCli(['--version']);
     expect(version.code).toBe(0);
-    expect(version.stdout.trim()).toBe('0.1.0');
+    expect(version.stdout.trim()).toBe('0.2.0-pre');
 
     const doctor = await runCli(['doctor']);
     expect(doctor.code).toBe(0);
