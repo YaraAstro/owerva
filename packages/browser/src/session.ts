@@ -1,4 +1,8 @@
 import type { Buffer } from 'node:buffer';
+import { randomBytes } from 'node:crypto';
+import { readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type { BrowserName, Viewport } from '@owerva/schema';
 import {
   defaultDnsResolver,
@@ -813,6 +817,360 @@ export async function openApprovedPage(
       reason: pageCrashed
         ? `Browser crashed: ${sanitizeTelemetryText(message)}`
         : `Browser navigation error: ${sanitizeTelemetryText(message)}`,
+      pageErrors,
+    };
+  } finally {
+    if (signal) {
+      signal.removeEventListener('abort', onAbort);
+    }
+    if (context) {
+      await context.close().catch(() => {});
+    }
+    if (browser) {
+      await browser.close().catch(() => {});
+    }
+  }
+}
+
+export interface ApprovedBrowserSessionOptions<T> {
+  readonly browser?: BrowserName;
+  readonly viewport?: Viewport;
+  readonly deviceScaleFactor?: number;
+  readonly locale?: string;
+  readonly timezoneId?: string;
+  readonly networkConditions?: NetworkConditions;
+  readonly clockSettings?: ClockSettings;
+  readonly recordTrace?: boolean;
+  readonly run: (page: Page, context: BrowserContext) => Promise<T>;
+}
+
+export type ApprovedBrowserSessionResult<T> =
+  | {
+      readonly outcome: 'completed';
+      readonly value: T;
+      readonly traceBuffer?: Buffer;
+      readonly pageErrors: readonly string[];
+      readonly consoleMessages: readonly SanitizedConsoleEntry[];
+    }
+  | {
+      readonly outcome: 'not-tested' | 'scanner-error';
+      readonly reason: string;
+      readonly pageErrors?: readonly string[];
+    };
+
+async function attachScopeRouteHandler(
+  context: BrowserContext,
+  policy: ScopePolicy,
+  budget: BudgetTracker,
+  resolver: DnsResolver,
+  requests: SanitizedRequestEntry[],
+  signal: AbortSignal | undefined,
+  onScopeBlock: (reason: string) => void,
+  onBudgetBlock: (reason: string) => void,
+): Promise<void> {
+  await context.route('**/*', async (route) => {
+    const req = route.request();
+    const reqUrl = req.url();
+    const isNav = req.isNavigationRequest();
+
+    if (signal?.aborted || budget.cancelled) {
+      requests.push({
+        url: sanitizeUrlForTelemetry(reqUrl),
+        method: req.method(),
+        resourceType: req.resourceType(),
+        isNavigation: isNav,
+        blockedReason: 'Aborted or budget cancelled',
+      });
+      await route.abort('aborted').catch(() => {});
+      return;
+    }
+
+    const policyDecision = evaluateScopePolicy(policy, reqUrl);
+    if (!policyDecision.allowed) {
+      onScopeBlock(policyDecision.reason);
+      requests.push({
+        url: sanitizeUrlForTelemetry(reqUrl),
+        method: req.method(),
+        resourceType: req.resourceType(),
+        isNavigation: isNav,
+        blockedReason: policyDecision.reason,
+      });
+      await route.abort('blockedbyclient').catch(() => {});
+      return;
+    }
+
+    try {
+      const resolved = await resolver(policyDecision.url.hostname);
+      if (resolved.length === 0) {
+        onScopeBlock(`No DNS records for '${policyDecision.url.hostname}'`);
+        await route.abort('blockedbyclient').catch(() => {});
+        return;
+      }
+      for (const entry of resolved) {
+        const addrCheck = validateResolvedAddress(entry.address, policy);
+        if (!addrCheck.allowed) {
+          onScopeBlock(addrCheck.reason);
+          requests.push({
+            url: sanitizeUrlForTelemetry(reqUrl),
+            method: req.method(),
+            resourceType: req.resourceType(),
+            isNavigation: isNav,
+            blockedReason: addrCheck.reason,
+          });
+          await route.abort('blockedbyclient').catch(() => {});
+          return;
+        }
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      onScopeBlock(reason);
+      await route.abort('failed').catch(() => {});
+      return;
+    }
+
+    const budgetCheck = budget.reserveRequest(
+      isNav ? 'navigation' : 'subresource',
+    );
+    if (!budgetCheck.allowed) {
+      onBudgetBlock(budgetCheck.reason);
+      requests.push({
+        url: sanitizeUrlForTelemetry(reqUrl),
+        method: req.method(),
+        resourceType: req.resourceType(),
+        isNavigation: isNav,
+        blockedReason: budgetCheck.reason,
+      });
+      await route.abort('blockedbyclient').catch(() => {});
+      return;
+    }
+
+    requests.push({
+      url: sanitizeUrlForTelemetry(reqUrl),
+      method: req.method(),
+      resourceType: req.resourceType(),
+      isNavigation: isNav,
+    });
+
+    try {
+      const fetched = await route.fetch({ maxRedirects: 0 });
+      const status = fetched.status();
+      if (status >= 300 && status < 400) {
+        const headers = fetched.headers();
+        const location = headers['location'];
+        if (location) {
+          let redirectTarget: string;
+          try {
+            redirectTarget = new URL(location, reqUrl).toString();
+          } catch {
+            onScopeBlock(`Malformed redirect Location '${location}'`);
+            await fetched.dispose().catch(() => {});
+            await route.abort('blockedbyclient').catch(() => {});
+            return;
+          }
+          const redirectDecision = evaluateScopePolicy(policy, redirectTarget);
+          if (!redirectDecision.allowed) {
+            onScopeBlock(redirectDecision.reason);
+            requests.push({
+              url: sanitizeUrlForTelemetry(redirectTarget),
+              method: 'GET',
+              resourceType: req.resourceType(),
+              isNavigation: isNav,
+              blockedReason: redirectDecision.reason,
+            });
+            await fetched.dispose().catch(() => {});
+            await route.abort('blockedbyclient').catch(() => {});
+            return;
+          }
+        }
+      }
+      await route.fulfill({ response: fetched }).catch(() => {});
+    } catch {
+      await route.abort('failed').catch(() => {});
+    }
+  });
+}
+
+/**
+ * Executes a multi-step interactive session inside a fresh, constrained Playwright
+ * context with optional tracing (restricted to non-production synthetic/authorized modes).
+ */
+export async function runApprovedBrowserSession<T>(
+  options: ApprovedBrowserSessionOptions<T>,
+  scope: BrowserSessionScope,
+  signal?: AbortSignal,
+): Promise<ApprovedBrowserSessionResult<T>> {
+  const browserName: BrowserName = options.browser ?? 'chromium';
+  const viewport = options.viewport ?? DEFAULT_VIEWPORT;
+  const deviceScaleFactor = options.deviceScaleFactor ?? DEFAULT_MATRIX_SCALE;
+  const locale = options.locale ?? DEFAULT_LOCALE;
+  const timezoneId = options.timezoneId ?? DEFAULT_TIMEZONE_ID;
+  const networkConditions =
+    options.networkConditions ?? DEFAULT_NETWORK_CONDITIONS;
+  const clockSettings = options.clockSettings ?? DEFAULT_CLOCK_SETTINGS;
+  const resolver = scope.resolver ?? defaultDnsResolver;
+  const launcher = scope.browserLauncher ?? defaultBrowserLauncher;
+  const chromiumSandbox = scope.chromiumSandbox ?? true;
+
+  if (!scope.policy) {
+    return {
+      outcome: 'not-tested',
+      reason: 'Scope policy unavailable (fail closed)',
+    };
+  }
+  if (!chromiumSandbox) {
+    return {
+      outcome: 'not-tested',
+      reason: 'Chromium sandbox cannot be disabled for target auditing',
+    };
+  }
+  if (signal?.aborted || scope.budget.cancelled) {
+    return {
+      outcome: 'not-tested',
+      reason: 'Aborted or budget exhausted before browser launch',
+    };
+  }
+
+  const shouldTrace =
+    options.recordTrace === true && scope.policy.mode !== 'production';
+  const pageErrors: string[] = [];
+  const consoleMessages: SanitizedConsoleEntry[] = [];
+  const requests: SanitizedRequestEntry[] = [];
+
+  let browser: Browser | undefined;
+  let context: BrowserContext | undefined;
+  let pageCrashed = false;
+  let budgetBlockedReason: string | undefined;
+  let scopeBlockedReason: string | undefined;
+  let traceBuffer: Buffer | undefined;
+
+  const onAbort = () => {
+    void context?.close().catch(() => {});
+    void browser?.close().catch(() => {});
+  };
+  if (signal) {
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+
+  try {
+    browser = await launcher.launch({
+      browser: browserName,
+      headless: true,
+      chromiumSandbox: true,
+      args: [
+        '--disable-background-networking',
+        '--disable-features=WebRtcHideLocalIpsWithMdns',
+      ],
+    });
+
+    browser.on('disconnected', () => {
+      if (!signal?.aborted && !scope.budget.cancelled) {
+        pageCrashed = true;
+      }
+    });
+
+    context = await browser.newContext({
+      viewport,
+      deviceScaleFactor,
+      locale,
+      timezoneId,
+      offline: networkConditions.offline,
+      javaScriptEnabled: true,
+    });
+
+    if (
+      clockSettings.deterministic &&
+      clockSettings.fixedTime !== undefined &&
+      typeof context.clock?.install === 'function'
+    ) {
+      await context.clock.install({ time: new Date(clockSettings.fixedTime) });
+    }
+
+    if (shouldTrace && typeof context.tracing?.start === 'function') {
+      await context.tracing.start({
+        screenshots: true,
+        snapshots: true,
+      });
+    }
+
+    await attachScopeRouteHandler(
+      context,
+      scope.policy,
+      scope.budget,
+      resolver,
+      requests,
+      signal,
+      (reason) => {
+        scopeBlockedReason ??= reason;
+      },
+      (reason) => {
+        budgetBlockedReason ??= reason;
+      },
+    );
+
+    const page = await context.newPage();
+    page.on('crash', () => {
+      pageCrashed = true;
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(sanitizeTelemetryText(err.message));
+    });
+    page.on('console', (msg) => {
+      consoleMessages.push({
+        type: msg.type(),
+        text: sanitizeTelemetryText(msg.text()),
+      });
+    });
+
+    const value = await options.run(page, context);
+
+    if (shouldTrace && typeof context.tracing?.stop === 'function') {
+      const tempTracePath = path.join(
+        os.tmpdir(),
+        `owerva-trace-${process.pid}-${randomBytes(4).toString('hex')}.zip`,
+      );
+      try {
+        await context.tracing.stop({ path: tempTracePath });
+        traceBuffer = await readFile(tempTracePath);
+      } finally {
+        await rm(tempTracePath, { force: true }).catch(() => {});
+      }
+    }
+
+    return {
+      outcome: 'completed',
+      value,
+      ...(traceBuffer !== undefined ? { traceBuffer } : {}),
+      pageErrors,
+      consoleMessages,
+    };
+  } catch (err) {
+    if (signal?.aborted) {
+      return {
+        outcome: 'not-tested',
+        reason: 'Browser session aborted by cancellation signal',
+        pageErrors,
+      };
+    }
+    if (budgetBlockedReason !== undefined) {
+      return {
+        outcome: 'not-tested',
+        reason: budgetBlockedReason,
+        pageErrors,
+      };
+    }
+    if (scopeBlockedReason !== undefined && !pageCrashed) {
+      return {
+        outcome: 'not-tested',
+        reason: scopeBlockedReason,
+        pageErrors,
+      };
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      outcome: 'scanner-error',
+      reason: pageCrashed
+        ? `Browser crashed: ${sanitizeTelemetryText(message)}`
+        : `Browser session error: ${sanitizeTelemetryText(message)}`,
       pageErrors,
     };
   } finally {

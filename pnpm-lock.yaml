@@ -111,6 +111,24 @@ importers:
         specifier: workspace:*
         version: link:../../schema
 
+  packages/auditors/experience:
+    dependencies:
+      '@owerva/adapter-axe':
+        specifier: workspace:*
+        version: link:../../adapters/axe
+      '@owerva/browser':
+        specifier: workspace:*
+        version: link:../../browser
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../schema
+      '@owerva/scope':
+        specifier: workspace:*
+        version: link:../../scope
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+
   packages/auditors/responsive:
     dependencies:
       '@owerva/browser':

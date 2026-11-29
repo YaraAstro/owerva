@@ -14,6 +14,7 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/webp': 'webp',
   'application/json': 'json',
+  'application/zip': 'zip',
   'text/plain': 'txt',
   'text/html': 'html',
 };
@@ -22,7 +23,7 @@ const ALLOWED_MIMES_BY_KIND: Record<EvidenceKind, ReadonlySet<string>> = {
   screenshot: new Set(['image/png', 'image/jpeg', 'image/webp']),
   'dom-snapshot': new Set(['text/html', 'application/json', 'text/plain']),
   har: new Set(['application/json']),
-  trace: new Set(['application/json', 'text/plain']),
+  trace: new Set(['application/json', 'application/zip', 'text/plain']),
   'console-log': new Set(['application/json', 'text/plain']),
   'network-log': new Set(['application/json', 'text/plain']),
   metrics: new Set(['application/json']),
@@ -68,7 +69,10 @@ export function redactSensitiveEvidence(
 
   if (!isTextLike) {
     const buf = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
-    return { buffer: buf, redactionStatus: 'none' };
+    return {
+      buffer: buf,
+      redactionStatus: mime === 'application/zip' ? 'not-applicable' : 'none',
+    };
   }
 
   let text = typeof content === 'string' ? content : content.toString('utf8');

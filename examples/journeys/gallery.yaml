@@ -1,0 +1,13 @@
+version: 1
+id: gallery-keyboard
+steps:
+  - action: navigate
+    path: /gallery
+  - action: click
+    locator: {role: button, name: Open gallery}
+  - action: assert-visible
+    locator: {role: dialog, name: Product gallery}
+  - action: press
+    key: Escape
+  - action: assert-hidden
+    locator: {role: dialog, name: Product gallery}
