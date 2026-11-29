@@ -40,17 +40,17 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      - name: Install Playwright Chromium (Linux with OS deps)
+      - name: Install Playwright browsers (Linux with OS deps)
         if: runner.os == 'Linux'
-        run: pnpm --filter @owerva/browser exec playwright install --with-deps chromium
+        run: pnpm --filter @owerva/browser exec playwright install --with-deps chromium firefox webkit
 
       - name: Enable Chromium user-namespace sandbox on Ubuntu
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Install Playwright Chromium (Windows)
+      - name: Install Playwright browsers (Windows)
         if: runner.os == 'Windows'
-        run: pnpm --filter @owerva/browser exec playwright install chromium
+        run: pnpm --filter @owerva/browser exec playwright install chromium firefox webkit
 
       - name: Build workspace
         run: pnpm build
