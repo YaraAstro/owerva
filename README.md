@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/hero.svg" alt="OWERVA — Open Web Evaluation, Reliability, Verification & Auditing" width="100%" />
+</p>
+
 # OWERVA
 
 OWERVA is an evidence-backed, scope-bounded web auditing platform for deterministic verification across accessibility, responsive layout, security, discoverability, cross-browser compatibility, interactive journeys, visual baselines, network fault resilience, and privacy telemetry.
