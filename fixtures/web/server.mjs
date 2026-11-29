@@ -100,6 +100,98 @@ const STATIC_PAGES = {
     '  }' +
     '});' +
     '</script>',
+  '/visual-clean':
+    '<style>' +
+    'body{margin:0;padding:24px;font-family:Arial,Helvetica,sans-serif;background:#ffffff;color:#111827;}' +
+    '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;}' +
+    '.card{border:2px solid #1f2937;padding:16px;width:320px;background:#f9fafb;}' +
+    '.btn{display:inline-block;margin-top:12px;padding:10px 18px;background:#1d4ed8;color:#ffffff;border:none;font-weight:700;}' +
+    '</style>' +
+    '<main class="card">' +
+    '<h1>Visual Baseline Fixture</h1>' +
+    '<ul id="dataset"><li>Item A</li><li>Item B</li><li>Item C</li></ul>' +
+    '<button type="button" class="btn">Primary Action</button>' +
+    '</main>',
+  '/visual-regression':
+    '<style>' +
+    'body{margin:0;padding:24px;font-family:Arial,Helvetica,sans-serif;background:#ffffff;color:#111827;}' +
+    '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;}' +
+    '.card{border:2px solid #1f2937;padding:16px;width:320px;background:#f9fafb;}' +
+    '.btn{display:inline-block;margin-top:24px;padding:10px 18px;background:#b91c1c;color:#ffffff;border:none;font-weight:700;}' +
+    '</style>' +
+    '<main class="card">' +
+    '<h1>Visual Baseline Fixture</h1>' +
+    '<ul id="dataset"><li>Item A</li><li>Item B</li><li>Item C</li></ul>' +
+    '<button type="button" class="btn">Primary Action</button>' +
+    '</main>',
+  '/resilience':
+    '<main style="font-family:Arial,Helvetica,sans-serif;padding:24px">' +
+    '<h1>Resilience Fixture</h1>' +
+    '<p id="loading-state" role="status">Loading items...</p>' +
+    '<p id="error-state" role="alert" hidden></p>' +
+    '<ul id="loaded-state" hidden></ul>' +
+    '<button type="button" id="retry-btn">Retry</button>' +
+    '<hr>' +
+    '<form id="synthetic-write-form">' +
+    '<input type="hidden" id="idempotency-key" value="synthetic-key-1">' +
+    '<button type="submit" id="submit-write-btn">Submit Synthetic Write</button>' +
+    '<p id="write-status" role="status"></p>' +
+    '</form>' +
+    '</main>' +
+    '<script>' +
+    'const loadingEl = document.getElementById("loading-state");' +
+    'const errorEl = document.getElementById("error-state");' +
+    'const loadedEl = document.getElementById("loaded-state");' +
+    'const retryBtn = document.getElementById("retry-btn");' +
+    'async function loadItems() {' +
+    '  loadingEl.hidden = false;' +
+    '  errorEl.hidden = true;' +
+    '  errorEl.textContent = "";' +
+    '  loadedEl.hidden = true;' +
+    '  loadedEl.innerHTML = "";' +
+    '  try {' +
+    '    const res = await fetch("/api/fixture-items");' +
+    '    if (!res.ok) {' +
+    '      throw new Error("Server returned HTTP " + res.status);' +
+    '    }' +
+    '    const data = await res.json();' +
+    '    for (const item of data.items || []) {' +
+    '      const li = document.createElement("li");' +
+    '      li.textContent = String(item);' +
+    '      loadedEl.appendChild(li);' +
+    '    }' +
+    '    loadedEl.hidden = false;' +
+    '  } catch (err) {' +
+    '    errorEl.textContent = "Failed to load items: " + (err && err.message ? err.message : "Network error");' +
+    '    errorEl.hidden = false;' +
+    '  } finally {' +
+    '    loadingEl.hidden = true;' +
+    '  }' +
+    '}' +
+    'retryBtn.addEventListener("click", () => { void loadItems(); });' +
+    'void loadItems();' +
+    'const writeForm = document.getElementById("synthetic-write-form");' +
+    'const writeBtn = document.getElementById("submit-write-btn");' +
+    'const writeStatus = document.getElementById("write-status");' +
+    'let writeInFlight = false;' +
+    'writeForm.addEventListener("submit", async (e) => {' +
+    '  e.preventDefault();' +
+    '  if (writeInFlight) { writeStatus.textContent = "Duplicate prevented"; return; }' +
+    '  writeInFlight = true;' +
+    '  writeBtn.disabled = true;' +
+    '  try {' +
+    '    const key = document.getElementById("idempotency-key").value;' +
+    '    const res = await fetch("/api/fixture-submit", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify({ synthetic: true, key }) });' +
+    '    const body = await res.json();' +
+    '    writeStatus.textContent = body.ok ? "Saved (" + body.count + ")" : "Write failed";' +
+    '  } catch {' +
+    '    writeStatus.textContent = "Write error";' +
+    '  } finally {' +
+    '    writeInFlight = false;' +
+    '    writeBtn.disabled = false;' +
+    '  }' +
+    '});' +
+    '</script>',
 };
 
 function wrapHtml(body) {
@@ -121,6 +213,9 @@ export function startFixtureServer(options = {}) {
   const port = options.port ?? 4173;
   const sinkOrigin = options.sinkOrigin ?? 'http://127.0.0.1:4174';
   let dynamicCounter = 0;
+  let visualDynamicCounter = 0;
+  const syntheticSubmissions = [];
+  const seenIdempotencyKeys = new Set();
 
   const server = createServer((req, res) => {
     const requestUrl = new URL(req.url ?? '/', `http://${host}:${port}`);
@@ -158,6 +253,81 @@ export function startFixtureServer(options = {}) {
           `<h1>Dynamic</h1><p id="counter">${dynamicCounter}</p><p id="ts">${new Date().toISOString()}</p>`,
         ),
       );
+      return;
+    }
+
+    if (pathname === '/visual-dynamic') {
+      visualDynamicCounter += 1;
+      const dynamicBg = visualDynamicCounter % 2 === 1 ? '#dc2626' : '#2563eb';
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(
+        wrapHtml(
+          '<style>' +
+            'body{margin:0;padding:24px;font-family:Arial,Helvetica,sans-serif;background:#ffffff;color:#111827;}' +
+            '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;}' +
+            '.card{border:2px solid #1f2937;padding:16px;width:320px;background:#f9fafb;}' +
+            `#dynamic-region{margin-top:12px;padding:16px;background:${dynamicBg};height:80px;font-weight:700;}` +
+            '</style>' +
+            '<main class="card">' +
+            '<h1>Visual Dynamic Fixture</h1>' +
+            '<ul id="dataset"><li>Item A</li><li>Item B</li><li>Item C</li></ul>' +
+            `<div id="dynamic-region" data-testid="dynamic-region">Run #${visualDynamicCounter} (${new Date().toISOString()})</div>` +
+            '</main>',
+        ),
+      );
+      return;
+    }
+
+    if (pathname === '/api/fixture-items') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(
+        JSON.stringify({
+          items: ['Alpha', 'Beta', 'Gamma'],
+          datasetVersion: 'v1',
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/fixture-submit' && req.method === 'POST') {
+      const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+      if (idempotencyKey && seenIdempotencyKeys.has(idempotencyKey)) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            duplicate: true,
+            count: syntheticSubmissions.length,
+          }),
+        );
+        return;
+      }
+      if (idempotencyKey) {
+        seenIdempotencyKeys.add(idempotencyKey);
+      }
+      syntheticSubmissions.push({ key: idempotencyKey, at: new Date().toISOString() });
+      res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          duplicate: false,
+          count: syntheticSubmissions.length,
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/fixture-reset' && req.method === 'POST') {
+      syntheticSubmissions.length = 0;
+      seenIdempotencyKeys.clear();
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, cleared: true }));
       return;
     }
 

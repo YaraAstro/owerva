@@ -5,3 +5,4 @@ export * from './finding.js';
 export * from './evidence.js';
 export * from './event.js';
 export * from './journey.js';
+export * from './baseline.js';
