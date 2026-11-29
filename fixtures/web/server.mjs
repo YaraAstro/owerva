@@ -13,6 +13,93 @@ const STATIC_PAGES = {
     '<p data-payload="<script>alert(1)</script>">&lt;script&gt;alert(1)&lt;/script&gt;</p>' +
     '<p data-csv="=CMD(&apos;calc&apos;)">=CMD(&apos;calc&apos;)</p>' +
     '<p data-ansi="\\u001b[31mRED\\u001b[0m">ANSI escape</p>',
+  '/gallery':
+    '<nav aria-label="Main menu">' +
+    '<ul style="list-style:none;display:flex;gap:16px;padding:0">' +
+    '<li><a style="display:inline-block;padding:6px 12px" href="/good">Home</a></li>' +
+    '<li><a style="display:inline-block;padding:6px 12px" href="/gallery">Gallery</a></li>' +
+    '<li><a style="display:inline-block;padding:6px 12px" href="/form">Contact</a></li>' +
+    '</ul>' +
+    '</nav>' +
+    '<main>' +
+    '<h1>Product Showcase</h1>' +
+    '<button type="button" id="open-gallery">Open gallery</button>' +
+    '<div id="gallery-dialog" role="dialog" aria-modal="true" aria-labelledby="gallery-title" hidden>' +
+    '<h2 id="gallery-title">Product gallery</h2>' +
+    '<p>High-resolution product preview.</p>' +
+    '<button type="button" id="close-gallery">Close gallery</button>' +
+    '</div>' +
+    '</main>' +
+    '<script>' +
+    'const openBtn = document.getElementById("open-gallery");' +
+    'const closeBtn = document.getElementById("close-gallery");' +
+    'const dialog = document.getElementById("gallery-dialog");' +
+    'function closeDialog() {' +
+    '  if (!dialog.hidden) {' +
+    '    dialog.hidden = true;' +
+    '    openBtn.focus();' +
+    '  }' +
+    '}' +
+    'openBtn.addEventListener("click", () => {' +
+    '  dialog.hidden = false;' +
+    '  closeBtn.focus();' +
+    '});' +
+    'closeBtn.addEventListener("click", closeDialog);' +
+    'document.addEventListener("keydown", (e) => {' +
+    '  if (e.key === "Escape" && !dialog.hidden) {' +
+    '    closeDialog();' +
+    '  }' +
+    '});' +
+    '</script>',
+  '/gallery-broken':
+    '<nav aria-label="Main menu">' +
+    '<ul role="menubar">' +
+    '<li role="none"><a role="menuitem" href="/good">Home</a></li>' +
+    '</ul>' +
+    '</nav>' +
+    '<main>' +
+    '<h1>Broken Product Showcase</h1>' +
+    '<button type="button" id="open-gallery">Open gallery</button>' +
+    '<div id="gallery-dialog" role="dialog" aria-labelledby="gallery-title" hidden>' +
+    '<h2 id="gallery-title">Product gallery</h2>' +
+    '<input type="text" placeholder="Filter without label">' +
+    '<div role="button" onclick="document.getElementById(\'gallery-dialog\').hidden=true">Close</div>' +
+    '</div>' +
+    '</main>' +
+    '<script>' +
+    'const openBtn = document.getElementById("open-gallery");' +
+    'const dialog = document.getElementById("gallery-dialog");' +
+    'openBtn.addEventListener("click", () => { dialog.hidden = false; });' +
+    '</script>',
+  '/form':
+    '<main>' +
+    '<h1>Synthetic Contact Form</h1>' +
+    '<form id="contact-form" novalidate>' +
+    '<div>' +
+    '<label for="email-input">Email address</label>' +
+    '<input id="email-input" name="email" type="email" required>' +
+    '</div>' +
+    '<p id="form-error" role="alert" hidden>Please enter an email address.</p>' +
+    '<button type="submit">Submit form</button>' +
+    '</form>' +
+    '</main>' +
+    '<script>' +
+    'const form = document.getElementById("contact-form");' +
+    'const email = document.getElementById("email-input");' +
+    'const errEl = document.getElementById("form-error");' +
+    'form.addEventListener("submit", (e) => {' +
+    '  e.preventDefault();' +
+    '  if (!email.value.trim()) {' +
+    '    email.setAttribute("aria-invalid", "true");' +
+    '    email.setAttribute("aria-describedby", "form-error");' +
+    '    errEl.hidden = false;' +
+    '  } else {' +
+    '    email.removeAttribute("aria-invalid");' +
+    '    email.removeAttribute("aria-describedby");' +
+    '    errEl.hidden = true;' +
+    '  }' +
+    '});' +
+    '</script>',
 };
 
 function wrapHtml(body) {

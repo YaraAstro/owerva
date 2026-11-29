@@ -156,3 +156,94 @@ export async function runAxeAudit(
     };
   }
 }
+
+export interface AnalyzeExistingPageAxeOptions {
+  readonly runId: string;
+  readonly targetId: string;
+  readonly page: PlaywrightPage;
+  readonly environment: Environment;
+  readonly ruleset?: readonly string[];
+  readonly captureScreenshot?: boolean;
+  readonly analyzer?: AxeAnalyzer;
+  readonly recordEvidence: RunAxeAuditOptions['recordEvidence'];
+}
+
+/**
+ * Runs axe-core against an already-open Playwright page in its current interactive state
+ * (e.g., after a dialog opens or form validation state changes).
+ */
+export async function analyzeExistingPageWithAxe(
+  options: AnalyzeExistingPageAxeOptions,
+): Promise<RunAxeAuditResult> {
+  const {
+    runId,
+    targetId,
+    page,
+    environment,
+    ruleset = DEFAULT_RULESET,
+    captureScreenshot = false,
+    analyzer = defaultAxeAnalyzer,
+    recordEvidence,
+  } = options;
+
+  try {
+    const rawAxeOutput = await analyzer(page, ruleset);
+    if (rawAxeOutput === undefined) {
+      return {
+        outcome: 'scanner-error',
+        reason: 'axe-core analyzer produced no output',
+      };
+    }
+
+    const rawEv = await recordEvidence({
+      kind: 'metrics',
+      mime: 'application/json',
+      content: JSON.stringify(rawAxeOutput),
+      source: 'axe-core',
+      sourceVersion: '1.0.0',
+      hint: `axe-stateful-${environment.viewport.width}x${environment.viewport.height}`,
+    });
+
+    const evidenceIds = [rawEv.id];
+    let screenshotEvidenceId: string | undefined;
+
+    if (captureScreenshot) {
+      const shotBuf = await page.screenshot({ fullPage: false });
+      const shotEv = await recordEvidence({
+        kind: 'screenshot',
+        mime: 'image/png',
+        content: shotBuf,
+        source: 'axe-core',
+        sourceVersion: '1.0.0',
+        hint: `axe-stateful-${environment.viewport.width}x${environment.viewport.height}`,
+      });
+      screenshotEvidenceId = shotEv.id;
+      evidenceIds.push(shotEv.id);
+    }
+
+    const normalized = normalizeAxeResults({
+      runId,
+      targetId,
+      url: page.url(),
+      environment,
+      evidenceIds,
+      raw: rawAxeOutput,
+      ruleset,
+    });
+
+    return {
+      outcome: 'completed',
+      normalized,
+      rawEvidenceId: rawEv.id,
+      ...(screenshotEvidenceId !== undefined ? { screenshotEvidenceId } : {}),
+      rawResults: rawAxeOutput,
+    };
+  } catch (err) {
+    return {
+      outcome: 'scanner-error',
+      reason: `Stateful axe-core analysis failed: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    };
+  }
+}
