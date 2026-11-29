@@ -192,6 +192,68 @@ const STATIC_PAGES = {
     '  }' +
     '});' +
     '</script>',
+  '/resp-clipping-bad':
+    '<style>.clipped-box{width:180px;height:22px;overflow:hidden;border:1px solid #000;line-height:20px;}</style>' +
+    '<main><div id="clipped-card" class="clipped-box">Line one<br>Line two clipped<br>Line three clipped</div></main>',
+  '/resp-clipping-good':
+    '<style>.open-box{width:180px;overflow:visible;border:1px solid #000;line-height:20px;}</style>' +
+    '<main><div id="open-card" class="open-box">Line one<br>Line two visible<br>Line three visible</div></main>',
+  '/resp-text-overflow-bad':
+    '<style>.narrow{width:100px;border:1px solid #000;}</style>' +
+    '<main><p id="overflow-text" class="narrow">Supercalifragilisticexpialidocioustokenwithoutbreaks</p></main>',
+  '/resp-text-overflow-good':
+    '<style>.narrow-wrap{width:100px;border:1px solid #000;overflow-wrap:anywhere;}</style>' +
+    '<main><p id="wrapped-text" class="narrow-wrap">Supercalifragilisticexpialidocioustokenwithoutbreaks</p></main>',
+  '/resp-overlap-bad':
+    '<style>.box-a{display:block;width:160px;height:60px;background:#ddd;}.box-b{display:block;width:160px;height:60px;margin-top:-30px;background:#bbb;}</style>' +
+    '<main><button id="btn-a" class="box-a">Button A</button><button id="btn-b" class="box-b">Button B</button></main>',
+  '/resp-overlap-good':
+    '<style>.box-a{width:160px;height:60px;background:#ddd;display:block;}.box-b{width:160px;height:60px;margin-top:16px;background:#bbb;display:block;}</style>' +
+    '<main><button id="btn-a" class="box-a">Button A</button><button id="btn-b" class="box-b">Button B</button></main>',
+  '/resp-obstruction-bad':
+    '<style>#cover{position:fixed;top:0;left:0;width:300px;height:200px;background:rgba(0,0,0,0.2);}#target-btn{position:fixed;top:40px;left:40px;width:120px;height:40px;}</style>' +
+    '<main><button id="target-btn" type="button">Submit</button><div id="cover">Overlay</div></main>',
+  '/resp-obstruction-good':
+    '<style>#sticky-hdr{position:sticky;top:0;height:40px;background:#eee;}#target-btn{margin-top:24px;width:120px;height:40px;}</style>' +
+    '<header id="sticky-hdr">Header</header><main><button id="target-btn" type="button">Submit</button></main>',
+  '/resp-cls-bad':
+    '<main><button id="main-cta" type="button" style="margin-top:16px;">CTA</button></main>' +
+    '<script>setTimeout(() => { const b = document.createElement("div"); b.style.height = "120px"; b.textContent = "Late banner"; document.querySelector("main").prepend(b); }, 40);</script>',
+  '/resp-cls-good':
+    '<main><div style="min-height:120px;">Reserved slot</div><button id="main-cta" type="button" style="margin-top:16px;">CTA</button></main>',
+  '/carousel-good':
+    '<main><h1>Carousel</h1><div id="carousel" role="region" aria-label="Products" style="width:300px;overflow-x:auto;white-space:nowrap;"><div style="display:inline-block;width:240px;">Slide 1</div><div style="display:inline-block;width:240px;">Slide 2</div><div style="display:inline-block;width:240px;">Slide 3</div></div></main>',
+  '/disc-bad':
+    '<main><h1>Title</h1><h3>Skipped Heading</h3></main>' +
+    '<script type="application/ld+json">{ invalid json </script>',
+  '/privacy-consent':
+    '<main>' +
+    '<h1>Privacy Consent Fixture</h1>' +
+    '<button id="reject-consent" type="button">Reject</button>' +
+    '<button id="accept-consent" type="button">Accept</button>' +
+    '<button id="trigger-analytics" type="button">Track Event</button>' +
+    '</main>' +
+    '<script>' +
+    'let consent = "pending";' +
+    'document.getElementById("reject-consent").addEventListener("click", () => { consent = "rejected"; });' +
+    'document.getElementById("accept-consent").addEventListener("click", () => { consent = "accepted"; document.cookie = "prefs=accepted; Path=/; SameSite=Lax"; });' +
+    'document.getElementById("trigger-analytics").addEventListener("click", () => {' +
+    '  if (consent === "accepted") { void fetch("/api/synthetic-analytics?event=click&secretToken=abc123"); }' +
+    '});' +
+    '</script>',
+  '/privacy-consent-bad':
+    '<main>' +
+    '<h1>Privacy Consent Violation Fixture</h1>' +
+    '<button id="reject-consent" type="button">Reject</button>' +
+    '<button id="accept-consent" type="button">Accept</button>' +
+    '<button id="trigger-analytics" type="button">Track Event</button>' +
+    '</main>' +
+    '<script>' +
+    'void fetch("/api/synthetic-analytics?event=pageview&apiKey=secret999");' +
+    'document.getElementById("reject-consent").addEventListener("click", () => { document.cookie = "track=1; Path=/"; });' +
+    'document.getElementById("accept-consent").addEventListener("click", () => {});' +
+    'document.getElementById("trigger-analytics").addEventListener("click", () => { void fetch("/api/synthetic-analytics?event=click&apiKey=secret999"); });' +
+    '</script>',
 };
 
 function wrapHtml(body) {
@@ -328,6 +390,42 @@ export function startFixtureServer(options = {}) {
       seenIdempotencyKeys.clear();
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true, cleared: true }));
+      return;
+    }
+
+    if (pathname === '/api/synthetic-analytics') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (pathname === '/disc-good') {
+      const origin = `http://${req.headers.host ?? `${host}:${port}`}`;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        '<!doctype html><html lang="en"><head>' +
+          '<title>Discoverability Good</title>' +
+          `<link rel="canonical" href="${origin}/disc-good">` +
+          '<meta name="description" content="Valid discoverability fixture page">' +
+          '<meta name="robots" content="index, follow">' +
+          '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Good"}</script>' +
+          '</head><body><main><h1>Main Heading</h1><h2>Subheading</h2></main></body></html>',
+      );
+      return;
+    }
+
+    if (pathname === '/robots.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('User-agent: *\nAllow: /\n');
+      return;
+    }
+
+    if (pathname === '/sitemap.xml') {
+      const origin = `http://${req.headers.host ?? `${host}:${port}`}`;
+      res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+      res.end(
+        `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin}/disc-good</loc></url></urlset>`,
+      );
       return;
     }
 

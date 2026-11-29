@@ -104,9 +104,15 @@ importers:
       '@owerva/schema':
         specifier: workspace:*
         version: link:../../schema
+      web-features:
+        specifier: 3.48.0
+        version: 3.48.0
 
   packages/auditors/discoverability:
     dependencies:
+      '@owerva/browser':
+        specifier: workspace:*
+        version: link:../../browser
       '@owerva/schema':
         specifier: workspace:*
         version: link:../../schema
@@ -128,6 +134,18 @@ importers:
       yaml:
         specifier: 2.9.1
         version: 2.9.1
+
+  packages/auditors/privacy:
+    dependencies:
+      '@owerva/browser':
+        specifier: workspace:*
+        version: link:../../browser
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../schema
+      '@owerva/scope':
+        specifier: workspace:*
+        version: link:../../scope
 
   packages/auditors/reliability:
     dependencies:
@@ -1576,6 +1594,9 @@ packages:
       jsdom:
         optional: true
 
+  web-features@3.48.0:
+    resolution: {integrity: sha512-DGylVu/cuMJuumL5O4q7dwzid9aV8Hhtth/JXuc7WU5jZAwPpBRnhcypfIqNzwDgsoCNaTkrLdmT89eveubOUQ==}
+
   webdriver-bidi-protocol@1.0.2:
     resolution: {integrity: sha512-nghazPI+J5RrLZ+qb6vMjC6l1/tnwqr2muVEax4Ufd6eIdcjeqNnhLsAxTG9s+7Zf4umgf0DrEwDC8CoU91nAA==}
 
@@ -2770,6 +2791,8 @@ snapshots:
       '@types/node': 26.6.11
     transitivePeerDependencies:
       - msw
+
+  web-features@3.48.0: {}
 
   webdriver-bidi-protocol@1.0.2: {}
 

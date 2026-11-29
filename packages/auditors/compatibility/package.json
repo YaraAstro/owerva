@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@owerva/browser": "workspace:*",
-    "@owerva/schema": "workspace:*"
+    "@owerva/schema": "workspace:*",
+    "web-features": "3.48.0"
   }
 }
