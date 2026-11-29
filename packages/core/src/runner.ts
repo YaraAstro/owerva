@@ -10,12 +10,9 @@ import { EvidenceStore } from '@owerva/evidence';
 import {
   AuditResult,
   AuditRun,
-  Evidence,
   RunEvent,
-  type CoverageEntry,
-  type Finding,
+  type PlannedMatrix,
   type RunStage,
-  type TestResult,
 } from '@owerva/schema';
 import {
   BudgetTracker,
@@ -29,43 +26,17 @@ import {
 import {
   type Auditor,
   type AuditorContext,
-  type PlannedCheck,
   type RecordEvidenceInput,
 } from './auditor.js';
+import { executeAuditPlan } from './execute.js';
 import { computeExitCode, EXIT_CODES, type ExitCode } from './exit-codes.js';
 import {
-  createAccessibilityAuditor,
-  createDiscoverabilityAuditor,
-  createPerformanceAuditor,
-  createResponsiveAuditor,
-  createSecurityAuditor,
-} from './native-auditors.js';
-import { createNavigationAuditor } from './navigation-auditor.js';
+  AUDITOR_ALLOWLIST,
+  createAuditPlan,
+  selectAllowedAuditors,
+} from './plan.js';
 
-export const AUDITOR_ALLOWLIST: Readonly<Record<string, () => Auditor>> = {
-  navigation: createNavigationAuditor,
-  responsive: createResponsiveAuditor,
-  security: createSecurityAuditor,
-  discoverability: createDiscoverabilityAuditor,
-  accessibility: createAccessibilityAuditor,
-  performance: createPerformanceAuditor,
-};
-
-function selectAllowedAuditors(requested: readonly string[]): Auditor[] {
-  const selected: Auditor[] = [AUDITOR_ALLOWLIST['navigation']!()];
-  const seen = new Set<string>(['navigation']);
-  for (const name of requested) {
-    if (seen.has(name)) continue;
-    const factory = Object.hasOwn(AUDITOR_ALLOWLIST, name)
-      ? AUDITOR_ALLOWLIST[name]
-      : undefined;
-    if (factory) {
-      seen.add(name);
-      selected.push(factory());
-    }
-  }
-  return selected;
-}
+export { AUDITOR_ALLOWLIST };
 
 export const TOOL_VERSION = '0.1.0';
 
@@ -75,6 +46,7 @@ export interface RunAuditOptions {
   readonly artifactsRoot?: string;
   readonly signal?: AbortSignal;
   readonly auditorTimeoutMs?: number;
+  readonly concurrency?: number;
   readonly scopePolicyOptions?: ScopePolicyOptions;
   readonly resolver?: DnsResolver;
   readonly transport?: PinnedTransport;
@@ -114,61 +86,12 @@ function generateRunId(): string {
   return `run-${stamp}-${randomBytes(4).toString('hex')}`;
 }
 
-async function runWithTimeout<T>(
-  fn: () => Promise<T>,
-  timeoutMs: number,
-  signal: AbortSignal,
-  onTimeout: () => void,
-): Promise<T> {
-  if (signal.aborted) {
-    throw new Error('Operation cancelled');
-  }
-
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        onTimeout();
-        reject(new Error(`Auditor timed out after ${timeoutMs}ms`));
-      }
-    }, timeoutMs);
-
-    const onAbort = () => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error('Operation cancelled'));
-      }
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-
-    fn().then(
-      (value) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          signal.removeEventListener('abort', onAbort);
-          resolve(value);
-        }
-      },
-      (err) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          signal.removeEventListener('abort', onAbort);
-          reject(err);
-        }
-      },
-    );
-  });
-}
-
 export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput> {
   const {
     resolvedConfig,
     artifactsRoot = path.resolve('artifacts'),
     auditorTimeoutMs,
+    concurrency,
     scopePolicyOptions,
     resolver,
     transport,
@@ -251,6 +174,7 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     plannedWork: AuditRun['plannedWork'],
     resultIds: string[],
     finishedAt?: string,
+    plannedMatrix?: PlannedMatrix,
   ) => {
     const manifest = AuditRun.parse({
       runId,
@@ -261,6 +185,7 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
       ...(finishedAt !== undefined ? { finishedAt } : {}),
       state: runState,
       plannedWork,
+      ...(plannedMatrix !== undefined ? { plannedMatrix } : {}),
       resultIds,
     });
     await writeAtomicFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -268,12 +193,7 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
   };
 
   let plannedWork = { totalTargets: 1, totalRules: 0, totalChecks: 0 };
-  const collectedResults: TestResult[] = [];
-  const collectedFindings: Finding[] = [];
-  const collectedCoverage: CoverageEntry[] = [];
-  const collectedArtifacts: Evidence[] = [];
-  let hadAuditorFailure = false;
-  let hadAuditorSuccess = false;
+  let plannedMatrix: PlannedMatrix | undefined;
 
   let output: RunAuditOutput | undefined;
   let primaryError: unknown;
@@ -283,15 +203,12 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     await writeManifest(plannedWork, []);
     await emitEvent('init', `Run ${runId} validating config and scope`);
 
-    // Step 3: Transition validating -> discovering -> running
+    // Step 3: Transition validating -> discovering -> planning
     runState = 'discovering';
     await emitEvent('discover', `Discovering target ${targetCheck.normalized}`);
 
     const activeAuditors: readonly Auditor[] =
       options.auditors ?? selectAllowedAuditors(config.auditors);
-    const isStubCoverageOnly =
-      activeAuditors.length === 1 &&
-      activeAuditors[0]?.id === 'fixture-stub';
 
     const evidenceStore = new EvidenceStore({
       runId,
@@ -340,140 +257,39 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
       },
     };
 
-    const plannedByAuditor = new Map<string, PlannedCheck[]>();
-    for (const auditor of activeAuditors) {
-      const checks = await auditor.plan(context);
-      plannedByAuditor.set(auditor.id, checks);
-    }
+    const plan = await createAuditPlan({
+      config,
+      targetUrl: targetCheck.normalized,
+      activeAuditors,
+      context,
+    });
 
-    const totalChecks = Array.from(plannedByAuditor.values()).reduce(
-      (sum, list) => sum + list.length,
-      0,
-    );
-    plannedWork = {
-      totalTargets: 1,
-      totalRules: totalChecks,
-      totalChecks,
-    };
+    plannedWork = plan.plannedWork;
+    plannedMatrix = plan.matrixPlan.toPlannedMatrix();
 
-    // Mark requested real auditors that are not implemented yet as not-tested (never passed)
-    const registeredIds = new Set(activeAuditors.map((a) => a.id));
-    const defaultEnv = {
-      browser: config.browsers[0] ?? 'chromium',
-      viewport: config.viewports[0] ?? { width: 375, height: 812 },
-    };
-    for (const requestedAuditor of config.auditors) {
-      if (!registeredIds.has(requestedAuditor)) {
-        collectedCoverage.push({
-          targetId: targetCheck.normalized,
-          ruleId: `${requestedAuditor}.unimplemented`,
-          environment: defaultEnv,
-          planned: false,
-          outcome: 'not-tested',
-          reason: `Auditor '${requestedAuditor}' is not implemented yet`,
-        });
-      }
-    }
-
+    // Persist explicit browser/viewport matrix in manifest BEFORE executing any checks
     runState = 'running';
-    await writeManifest(plannedWork, []);
+    await writeManifest(plannedWork, [], undefined, plannedMatrix);
     await emitEvent(
       'audit',
-      `Executing ${activeAuditors.length} auditor(s) with ${totalChecks} planned check(s)`,
+      `Planned matrix: browsers=[${plannedMatrix.browsers.join(', ')}], viewports=[${plannedMatrix.viewports.map((v) => `${v.width}x${v.height}`).join(', ')}], workItems=${plannedMatrix.cardinality}`,
+    );
+    await emitEvent(
+      'audit',
+      `Executing ${plan.activeAuditors.length} auditor(s) with ${plannedWork.totalChecks} planned check(s)`,
     );
 
-    // Step 4: Execute one auditor at a time; validate envelope; preserve successful results
-    const effectiveTimeout = auditorTimeoutMs ?? config.scope.maxDurationMs;
-
-    for (const auditor of activeAuditors) {
-      if (runController.signal.aborted || budget.cancelled) {
-        const planned = plannedByAuditor.get(auditor.id) ?? [];
-        for (const check of planned) {
-          collectedResults.push({
-            ruleId: check.ruleId,
-            ruleVersion: check.ruleVersion,
-            targetId: check.targetId,
-            outcome: 'not-tested',
-            evidenceIds: [],
-            reason: 'Cancelled before auditor execution',
-          });
-          collectedCoverage.push({
-            targetId: check.targetId,
-            ruleId: check.ruleId,
-            environment: check.environment,
-            planned: true,
-            outcome: 'not-tested',
-            reason: 'Cancelled before auditor execution',
-          });
-        }
-        continue;
-      }
-
-      await emitEvent('audit', `Running auditor '${auditor.id}@${auditor.version}'`);
-      const auditorController = new AbortController();
-      const onRunAbort = () => auditorController.abort(runController.signal.reason);
-      runController.signal.addEventListener('abort', onRunAbort, { once: true });
-
-      try {
-        const rawEnvelope = await runWithTimeout(
-          () => auditor.run(context, auditorController.signal),
-          effectiveTimeout,
-          auditorController.signal,
-          () => {
-            auditorController.abort(new Error(`Auditor '${auditor.id}' timed out`));
-          },
-        );
-
-        const validated = AuditResult.parse(rawEnvelope);
-        collectedResults.push(...validated.results);
-        collectedFindings.push(...validated.findings);
-        collectedCoverage.push(...validated.coverage);
-        collectedArtifacts.push(...validated.artifacts);
-        hadAuditorSuccess = true;
-      } catch (err) {
-        hadAuditorFailure = true;
-        const message = err instanceof Error ? err.message : String(err);
-        await emitEvent(
-          'audit',
-          `Auditor '${auditor.id}' failed: ${message}`,
-        );
-
-        const planned = plannedByAuditor.get(auditor.id) ?? [];
-        const fallbackOutcome =
-          runController.signal.aborted ? 'not-tested' : 'scanner-error';
-        if (planned.length > 0) {
-          for (const check of planned) {
-            collectedResults.push({
-              ruleId: check.ruleId,
-              ruleVersion: check.ruleVersion,
-              targetId: check.targetId,
-              outcome: fallbackOutcome,
-              evidenceIds: [],
-              reason: message,
-            });
-            collectedCoverage.push({
-              targetId: check.targetId,
-              ruleId: check.ruleId,
-              environment: check.environment,
-              planned: true,
-              outcome: fallbackOutcome,
-              reason: message,
-            });
-          }
-        } else {
-          collectedResults.push({
-            ruleId: `${auditor.id}.execution`,
-            ruleVersion: auditor.version,
-            targetId: targetCheck.normalized,
-            outcome: fallbackOutcome,
-            evidenceIds: [],
-            reason: message,
-          });
-        }
-      } finally {
-        runController.signal.removeEventListener('abort', onRunAbort);
-      }
-    }
+    // Step 4: Execute plan (sequentially by default; bounded concurrency only when requested)
+    const effectiveTimeoutMs = auditorTimeoutMs ?? config.scope.maxDurationMs;
+    const executed = await executeAuditPlan({
+      plan,
+      context,
+      targetUrl: targetCheck.normalized,
+      effectiveTimeoutMs,
+      runController,
+      ...(concurrency !== undefined ? { concurrency } : {}),
+      emitEvent,
+    });
 
     // Step 5: Transition to analyzing and finalize artifacts atomically
     runState = 'analyzing';
@@ -481,17 +297,17 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
 
     const finalEnvelope = AuditResult.parse({
       runId,
-      results: collectedResults,
-      findings: collectedFindings,
-      coverage: collectedCoverage,
-      artifacts: collectedArtifacts,
+      results: executed.results,
+      findings: executed.findings,
+      coverage: executed.coverage,
+      artifacts: executed.artifacts,
     });
 
     if (runController.signal.aborted) {
       runState = 'cancelled';
-    } else if (hadAuditorFailure && hadAuditorSuccess) {
+    } else if (executed.hadAuditorFailure && executed.hadAuditorSuccess) {
       runState = 'partial';
-    } else if (hadAuditorFailure) {
+    } else if (executed.hadAuditorFailure) {
       runState = 'failed';
     } else {
       runState = 'completed';
@@ -511,7 +327,12 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
       eventsPath,
       `${JSON.stringify(events, null, 2)}\n`,
     );
-    const finalManifest = await writeManifest(plannedWork, resultIds, finishedAt);
+    const finalManifest = await writeManifest(
+      plannedWork,
+      resultIds,
+      finishedAt,
+      plannedMatrix,
+    );
 
     const exitCode = computeExitCode({
       runState: finalManifest.state,
@@ -524,7 +345,7 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
       events,
       exitCode,
       artifactDir,
-      isStubCoverageOnly,
+      isStubCoverageOnly: plan.isStubCoverageOnly,
     };
   } catch (err) {
     primaryError = err;

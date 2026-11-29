@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BrowserName, Viewport } from './config.js';
 
 export const Sha256Hex = z.string().regex(/^[a-f0-9]{64}$/, {
   message: 'Must be a lowercase 64-character hex SHA-256 digest',
@@ -27,6 +28,46 @@ export const PlannedWork = z
   .strict();
 export type PlannedWork = z.infer<typeof PlannedWork>;
 
+export const PlannedMatrixEntry = z
+  .object({
+    workId: z.string().min(1),
+    targetId: z.string().min(1),
+    browser: BrowserName,
+    viewport: Viewport,
+    ruleId: z.string().min(1),
+    ruleVersion: z.string().min(1),
+  })
+  .strict();
+export type PlannedMatrixEntry = z.infer<typeof PlannedMatrixEntry>;
+
+export const PlannedMatrix = z
+  .object({
+    browsers: z.array(BrowserName).min(1),
+    viewports: z.array(Viewport).min(1),
+    targets: z.array(z.string().min(1)).min(1),
+    cardinality: z.number().int().min(0),
+    locale: z.string().min(1),
+    timezoneId: z.string().min(1),
+    scale: z.number().positive(),
+    fonts: z.array(z.string().min(1)),
+    networkConditions: z
+      .object({
+        offline: z.boolean(),
+        mode: z.string().min(1),
+      })
+      .strict(),
+    clockSettings: z
+      .object({
+        deterministic: z.boolean(),
+        fixedTime: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
+    entries: z.array(PlannedMatrixEntry),
+  })
+  .strict();
+export type PlannedMatrix = z.infer<typeof PlannedMatrix>;
+
 export const AuditRun = z
   .object({
     runId: z.string().min(1),
@@ -37,6 +78,7 @@ export const AuditRun = z
     finishedAt: z.string().datetime().optional(),
     state: RunState,
     plannedWork: PlannedWork,
+    plannedMatrix: PlannedMatrix.optional(),
     resultIds: z.array(z.string().min(1)),
   })
   .strict();

@@ -1,5 +1,5 @@
 import type { Buffer } from 'node:buffer';
-import type { Viewport } from '@owerva/schema';
+import type { BrowserName, Viewport } from '@owerva/schema';
 import {
   defaultDnsResolver,
   evaluateScopePolicy,
@@ -8,13 +8,39 @@ import {
   type DnsResolver,
   type ScopePolicy,
 } from '@owerva/scope';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import {
+  chromium,
+  firefox,
+  webkit,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from 'playwright';
+import {
+  DEFAULT_CLOCK_SETTINGS,
+  DEFAULT_MATRIX_LOCALE,
+  DEFAULT_MATRIX_SCALE,
+  DEFAULT_MATRIX_TIMEZONE,
+  DEFAULT_NETWORK_CONDITIONS,
+  HEADLESS_EMULATION_NOTE,
+  getBrowserEngineName,
+  getEngineCoverageNote,
+  getRuntimeOsInfo,
+  type BrowserEngineRuntimeInfo,
+  type ClockSettings,
+  type NetworkConditions,
+} from './matrix.js';
 
 export interface ApprovedPageTarget {
   readonly url: string;
+  readonly browser?: BrowserName;
   readonly viewport?: Viewport;
+  readonly deviceScaleFactor?: number;
   readonly locale?: string;
   readonly timezoneId?: string;
+  readonly networkConditions?: NetworkConditions;
+  readonly clockSettings?: ClockSettings;
+  readonly fixtureData?: Readonly<Record<string, unknown>>;
   readonly timeoutMs?: number;
   readonly captureScreenshot?: boolean;
   readonly fullPageScreenshot?: boolean;
@@ -23,12 +49,26 @@ export interface ApprovedPageTarget {
 
 export type { Page as PlaywrightPage };
 
+export function getBrowserExecutablePath(
+  browser: BrowserName = 'chromium',
+): string {
+  switch (browser) {
+    case 'chromium':
+      return chromium.executablePath();
+    case 'firefox':
+      return firefox.executablePath();
+    case 'webkit':
+      return webkit.executablePath();
+  }
+}
+
 export function getChromiumExecutablePath(): string {
   return chromium.executablePath();
 }
 
 export interface BrowserLauncher {
   launch(options: {
+    browser?: BrowserName;
     headless: boolean;
     chromiumSandbox: boolean;
     args: string[];
@@ -95,6 +135,7 @@ export interface PageSnapshot {
   readonly consoleMessages: readonly SanitizedConsoleEntry[];
   readonly requests: readonly SanitizedRequestEntry[];
   readonly responses: readonly SanitizedResponseEntry[];
+  readonly environmentMetadata?: BrowserEngineRuntimeInfo;
   readonly screenshot?: Buffer;
 }
 
@@ -111,8 +152,8 @@ export type OpenApprovedPageResult =
     };
 
 const DEFAULT_VIEWPORT: Viewport = { width: 375, height: 812 };
-const DEFAULT_LOCALE = 'en-US';
-const DEFAULT_TIMEZONE_ID = 'UTC';
+const DEFAULT_LOCALE = DEFAULT_MATRIX_LOCALE;
+const DEFAULT_TIMEZONE_ID = DEFAULT_MATRIX_TIMEZONE;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_LOG_TEXT_LENGTH = 512;
 
@@ -168,12 +209,26 @@ function sanitizeUrlForTelemetry(rawUrl: string): string {
   }
 }
 
-const defaultBrowserLauncher: BrowserLauncher = {
-  launch: (options) => chromium.launch(options),
+export const defaultBrowserLauncher: BrowserLauncher = {
+  launch: (options) => {
+    const browserName = options.browser ?? 'chromium';
+    if (browserName === 'firefox') {
+      return firefox.launch({ headless: options.headless });
+    }
+    if (browserName === 'webkit') {
+      return webkit.launch({ headless: options.headless });
+    }
+    return chromium.launch({
+      headless: options.headless,
+      chromiumSandbox: options.chromiumSandbox,
+      args: options.args,
+    });
+  },
 };
 
 /**
- * Opens an approved URL inside a fresh, constrained Playwright Chromium context.
+ * Opens an approved URL inside a fresh, constrained Playwright browser context
+ * for Chromium, Firefox, or WebKit.
  * Enforces scope policy, DNS/IP validation, request/byte/duration budgets,
  * and guaranteed context/browser disposal.
  */
@@ -185,9 +240,16 @@ export async function openApprovedPage(
   const normalizedTarget: ApprovedPageTarget =
     typeof target === 'string' ? { url: target } : target;
 
+  const browserName: BrowserName = normalizedTarget.browser ?? 'chromium';
   const viewport = normalizedTarget.viewport ?? DEFAULT_VIEWPORT;
+  const deviceScaleFactor =
+    normalizedTarget.deviceScaleFactor ?? DEFAULT_MATRIX_SCALE;
   const locale = normalizedTarget.locale ?? DEFAULT_LOCALE;
   const timezoneId = normalizedTarget.timezoneId ?? DEFAULT_TIMEZONE_ID;
+  const networkConditions =
+    normalizedTarget.networkConditions ?? DEFAULT_NETWORK_CONDITIONS;
+  const clockSettings =
+    normalizedTarget.clockSettings ?? DEFAULT_CLOCK_SETTINGS;
   const captureScreenshot = normalizedTarget.captureScreenshot ?? false;
   const fullPageScreenshot = normalizedTarget.fullPageScreenshot ?? false;
   const resolver = scope.resolver ?? defaultDnsResolver;
@@ -280,6 +342,7 @@ export async function openApprovedPage(
 
   try {
     browser = await launcher.launch({
+      browser: browserName,
       headless: true,
       chromiumSandbox: true,
       args: [
@@ -296,10 +359,20 @@ export async function openApprovedPage(
 
     context = await browser.newContext({
       viewport,
+      deviceScaleFactor,
       locale,
       timezoneId,
+      offline: networkConditions.offline,
       javaScriptEnabled: true,
     });
+
+    if (
+      clockSettings.deterministic &&
+      clockSettings.fixedTime !== undefined &&
+      typeof context.clock?.install === 'function'
+    ) {
+      await context.clock.install({ time: new Date(clockSettings.fixedTime) });
+    }
 
     await context.route('**/*', async (route) => {
       const req = route.request();
@@ -628,6 +701,39 @@ export async function openApprovedPage(
         .filter((href): href is string => typeof href === 'string' && href.trim().length > 0);
     });
 
+    const runtimeMeasurements = await page.evaluate(
+      (): { scale: number; fonts: string[] } => {
+        const dpr =
+          typeof window.devicePixelRatio === 'number' &&
+          Number.isFinite(window.devicePixelRatio)
+            ? window.devicePixelRatio
+            : 1;
+        const fontSet = new Set<string>();
+        try {
+          if (document.fonts) {
+            for (const f of document.fonts) {
+              if (f.family) {
+                fontSet.add(f.family.replace(/['"]/g, '').trim());
+              }
+            }
+          }
+          const bodyFont = document.body
+            ? window.getComputedStyle(document.body).fontFamily
+            : '';
+          for (const part of bodyFont.split(',')) {
+            const trimmed = part.replace(/['"]/g, '').trim();
+            if (trimmed) fontSet.add(trimmed);
+          }
+        } catch {
+          // Ignore font inspection errors
+        }
+        return {
+          scale: dpr,
+          fonts: Array.from(fontSet).slice(0, 16),
+        };
+      },
+    );
+
     if (normalizedTarget.onPageReady) {
       await normalizedTarget.onPageReady(page);
     }
@@ -636,6 +742,26 @@ export async function openApprovedPage(
     if (captureScreenshot) {
       screenshot = await page.screenshot({ fullPage: fullPageScreenshot });
     }
+
+    const environmentMetadata: BrowserEngineRuntimeInfo = {
+      browser: browserName,
+      engine: getBrowserEngineName(browserName),
+      engineVersion: browser.version(),
+      os: getRuntimeOsInfo(),
+      requestedViewport: { width: viewport.width, height: viewport.height },
+      actualViewport: layout.viewport,
+      scale: runtimeMeasurements.scale || deviceScaleFactor,
+      locale,
+      timezone: timezoneId,
+      fonts: runtimeMeasurements.fonts.map((f) => sanitizeTelemetryText(f)),
+      networkConditions,
+      clockSettings,
+      ...(normalizedTarget.fixtureData !== undefined
+        ? { fixtureData: normalizedTarget.fixtureData }
+        : {}),
+      engineCoverageNote: getEngineCoverageNote(browserName),
+      deviceCoverageNote: HEADLESS_EMULATION_NOTE,
+    };
 
     // Touch budgetSnapshot so unused variable lint doesn't complain
     void budgetSnapshot;
@@ -655,6 +781,7 @@ export async function openApprovedPage(
         consoleMessages,
         requests,
         responses,
+        environmentMetadata,
         ...(screenshot !== undefined ? { screenshot } : {}),
       },
     };

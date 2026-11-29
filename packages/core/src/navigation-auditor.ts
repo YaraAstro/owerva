@@ -90,11 +90,13 @@ export function createNavigationAuditor(): Auditor {
             status: snapshot.status,
             title: snapshot.title,
             viewport: snapshot.viewport,
+            environment: env,
+            environmentMetadata: snapshot.environmentMetadata,
             pageErrors: snapshot.pageErrors,
             requestsCount: snapshot.requests.length,
             responsesCount: snapshot.responses.length,
           }),
-          hint: `navigation-${evidenceIdx}`,
+          hint: `navigation-${env.browser}-${env.viewport.width}x${env.viewport.height}-${evidenceIdx}`,
           source: 'navigation',
           sourceVersion: NAVIGATION_RULE_VERSION,
         });
@@ -114,6 +116,7 @@ export function createNavigationAuditor(): Auditor {
           const retryWithShot = await context.openPage(
             {
               url: snapshot.finalUrl,
+              browser: env.browser,
               viewport: env.viewport,
               captureScreenshot: true,
             },
@@ -190,6 +193,7 @@ export function createNavigationAuditor(): Auditor {
           const opened = await context.openPage(
             {
               url,
+              browser: primaryEnv.browser,
               viewport: primaryEnv.viewport,
               captureScreenshot: captureAlways,
             },
@@ -244,47 +248,46 @@ export function createNavigationAuditor(): Auditor {
       });
       artifacts.push(ledgerEv);
 
-      if (discovery.visitedPages.length === 0) {
-        const failure = failedSeeds[0] ?? {
-          url: context.targetUrl,
-          outcome: 'scanner-error' as const,
-          reason: 'Navigation produced no visited pages',
-        };
-        for (const env of environments) {
-          results.push({
-            ruleId: NAVIGATION_RULE_ID,
-            ruleVersion: NAVIGATION_RULE_VERSION,
-            targetId: failure.url,
-            outcome: failure.outcome,
-            evidenceIds: [ledgerEv.id],
-            reason: failure.reason,
-          });
-          coverage.push({
-            targetId: failure.url,
-            ruleId: NAVIGATION_RULE_ID,
-            environment: env,
-            planned: true,
-            outcome: failure.outcome,
-            reason: failure.reason,
-          });
-        }
+      const pagesToAudit =
+        discovery.visitedPages.length > 0
+          ? discovery.visitedPages
+          : [{ url: context.targetUrl, depth: 0 }];
 
-        return {
-          runId: context.runId,
-          results,
-          findings,
-          coverage,
-          artifacts,
-        };
-      }
+      const primarySeedFailure =
+        discovery.visitedPages.length === 0
+          ? (failedSeeds[0] ?? {
+              url: context.targetUrl,
+              outcome: 'scanner-error' as const,
+              reason: 'Navigation produced no visited pages',
+            })
+          : undefined;
 
-      for (const pageRecord of discovery.visitedPages) {
+      for (const pageRecord of pagesToAudit) {
         for (let envIdx = 0; envIdx < environments.length; envIdx += 1) {
           const env = environments[envIdx]!;
-          const isPrimary =
-            envIdx === 0 && cachedSnapshots.has(pageRecord.url);
+          const isPrimary = envIdx === 0;
 
-          if (isPrimary) {
+          if (isPrimary && primarySeedFailure && pageRecord.url === context.targetUrl) {
+            results.push({
+              ruleId: NAVIGATION_RULE_ID,
+              ruleVersion: NAVIGATION_RULE_VERSION,
+              targetId: primarySeedFailure.url,
+              outcome: primarySeedFailure.outcome,
+              evidenceIds: [ledgerEv.id],
+              reason: primarySeedFailure.reason,
+            });
+            coverage.push({
+              targetId: primarySeedFailure.url,
+              ruleId: NAVIGATION_RULE_ID,
+              environment: env,
+              planned: true,
+              outcome: primarySeedFailure.outcome,
+              reason: primarySeedFailure.reason,
+            });
+            continue;
+          }
+
+          if (isPrimary && cachedSnapshots.has(pageRecord.url)) {
             await recordPageSnapshot(
               pageRecord.url,
               env,
@@ -318,6 +321,7 @@ export function createNavigationAuditor(): Auditor {
           const opened = await context.openPage(
             {
               url: pageRecord.url,
+              browser: env.browser,
               viewport: env.viewport,
               captureScreenshot: captureAlways,
             },
