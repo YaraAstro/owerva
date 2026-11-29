@@ -1,0 +1,132 @@
+import {
+  buildBrowserMatrix,
+  type BrowserMatrixPlan,
+  type MatrixRuleSpec,
+} from '@owerva/browser';
+import type {
+  AuditConfig,
+  AuditRun,
+  CoverageEntry,
+  Viewport,
+} from '@owerva/schema';
+import type { Auditor, AuditorContext, PlannedCheck } from './auditor.js';
+import {
+  createAccessibilityAuditor,
+  createCompatibilityAuditor,
+  createDiscoverabilityAuditor,
+  createPerformanceAuditor,
+  createResponsiveAuditor,
+  createSecurityAuditor,
+} from './native-auditors.js';
+import { createNavigationAuditor } from './navigation-auditor.js';
+
+export const AUDITOR_ALLOWLIST: Readonly<Record<string, () => Auditor>> = {
+  navigation: createNavigationAuditor,
+  responsive: createResponsiveAuditor,
+  security: createSecurityAuditor,
+  discoverability: createDiscoverabilityAuditor,
+  compatibility: createCompatibilityAuditor,
+  accessibility: createAccessibilityAuditor,
+  performance: createPerformanceAuditor,
+};
+
+export function selectAllowedAuditors(requested: readonly string[]): Auditor[] {
+  const selected: Auditor[] = [AUDITOR_ALLOWLIST['navigation']!()];
+  const seen = new Set<string>(['navigation']);
+  for (const name of requested) {
+    if (seen.has(name)) continue;
+    const factory = Object.hasOwn(AUDITOR_ALLOWLIST, name)
+      ? AUDITOR_ALLOWLIST[name]
+      : undefined;
+    if (factory) {
+      seen.add(name);
+      selected.push(factory());
+    }
+  }
+  return selected;
+}
+
+export interface AuditExecutionPlan {
+  readonly activeAuditors: readonly Auditor[];
+  readonly isStubCoverageOnly: boolean;
+  readonly plannedByAuditor: ReadonlyMap<string, PlannedCheck[]>;
+  readonly matrixPlan: BrowserMatrixPlan;
+  readonly plannedWork: AuditRun['plannedWork'];
+  readonly unimplementedCoverage: readonly CoverageEntry[];
+}
+
+export async function createAuditPlan(input: {
+  readonly config: Readonly<AuditConfig>;
+  readonly targetUrl: string;
+  readonly activeAuditors: readonly Auditor[];
+  readonly context: AuditorContext;
+}): Promise<AuditExecutionPlan> {
+  const { config, targetUrl, activeAuditors, context } = input;
+  const isStubCoverageOnly =
+    activeAuditors.length === 1 && activeAuditors[0]?.id === 'fixture-stub';
+
+  const plannedByAuditor = new Map<string, PlannedCheck[]>();
+  const ruleSpecsById = new Map<string, MatrixRuleSpec>();
+
+  for (const auditor of activeAuditors) {
+    const checks = await auditor.plan(context);
+    plannedByAuditor.set(auditor.id, checks);
+    for (const check of checks) {
+      if (!ruleSpecsById.has(check.ruleId)) {
+        ruleSpecsById.set(check.ruleId, {
+          ruleId: check.ruleId,
+          ruleVersion: check.ruleVersion,
+        });
+      }
+    }
+  }
+
+  const matrixPlan = buildBrowserMatrix({
+    browsers: config.browsers,
+    viewports: config.viewports,
+    targets: [targetUrl],
+    rules: Array.from(ruleSpecsById.values()),
+  });
+
+  const totalChecks = Array.from(plannedByAuditor.values()).reduce(
+    (sum, list) => sum + list.length,
+    0,
+  );
+  const plannedWork: AuditRun['plannedWork'] = {
+    totalTargets: 1,
+    totalRules: ruleSpecsById.size > 0 ? ruleSpecsById.size : totalChecks,
+    totalChecks,
+  };
+
+  const registeredIds = new Set(activeAuditors.map((a) => a.id));
+  const defaultEnv: {
+    browser: AuditConfig['browsers'][number];
+    viewport: Viewport;
+  } = {
+    browser: config.browsers[0] ?? 'chromium',
+    viewport: config.viewports[0] ?? { width: 375, height: 812 },
+  };
+
+  const unimplementedCoverage: CoverageEntry[] = [];
+  for (const requestedAuditor of config.auditors) {
+    if (!registeredIds.has(requestedAuditor)) {
+      unimplementedCoverage.push({
+        targetId: targetUrl,
+        ruleId: `${requestedAuditor}.unimplemented`,
+        environment: defaultEnv,
+        planned: false,
+        outcome: 'not-tested',
+        reason: `Auditor '${requestedAuditor}' is not implemented yet`,
+      });
+    }
+  }
+
+  return {
+    activeAuditors,
+    isStubCoverageOnly,
+    plannedByAuditor,
+    matrixPlan,
+    plannedWork,
+    unimplementedCoverage,
+  };
+}

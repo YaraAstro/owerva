@@ -41,6 +41,13 @@ export function formatAuditReport(
     `Notice: ${report.notice}`,
   ];
 
+  if (report.run.plannedMatrix) {
+    const m = report.run.plannedMatrix;
+    lines.push(
+      `Matrix: browsers=[${m.browsers.join(', ')}], viewports=[${m.viewports.map((v) => `${v.width}x${v.height}`).join(', ')}], workItems=${m.cardinality}`,
+    );
+  }
+
   for (const r of report.result.results) {
     const reasonSuffix = r.reason ? ` (${r.reason})` : '';
     lines.push(`  - [${r.outcome}] ${r.ruleId} @ ${r.targetId}${reasonSuffix}`);

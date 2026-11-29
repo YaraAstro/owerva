@@ -1,7 +1,9 @@
 export * from './auditor.js';
+export * from './execute.js';
 export * from './exit-codes.js';
 export * from './native-auditors.js';
 export * from './navigation-auditor.js';
+export * from './plan.js';
 export * from './runner.js';
 export {
   formatAuditReport,

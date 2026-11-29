@@ -96,6 +96,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  packages/auditors/compatibility:
+    dependencies:
+      '@owerva/browser':
+        specifier: workspace:*
+        version: link:../../browser
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../schema
+
   packages/auditors/discoverability:
     dependencies:
       '@owerva/schema':
@@ -149,6 +158,9 @@ importers:
       '@owerva/adapter-lighthouse':
         specifier: workspace:*
         version: link:../adapters/lighthouse
+      '@owerva/auditor-compatibility':
+        specifier: workspace:*
+        version: link:../auditors/compatibility
       '@owerva/auditor-discoverability':
         specifier: workspace:*
         version: link:../auditors/discoverability

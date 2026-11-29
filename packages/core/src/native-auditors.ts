@@ -8,6 +8,11 @@ import {
 } from '@owerva/adapter-lighthouse';
 import { getChromiumExecutablePath } from '@owerva/browser';
 import {
+  COMPAT_RULES,
+  COMPAT_RULE_VERSION,
+  evaluateCompatibility,
+} from '@owerva/auditor-compatibility';
+import {
   DISC_RULE_VERSION,
   RULE_BROKEN_LINKS,
   RULE_TITLE,
@@ -477,6 +482,59 @@ export function createPerformanceAuditor(): Auditor {
         results: [...res.normalized.results],
         findings: [...res.normalized.findings],
         coverage: [...res.normalized.coverage],
+        artifacts: collectedArtifacts,
+      };
+    },
+  };
+}
+
+export function createCompatibilityAuditor(): Auditor {
+  return {
+    id: 'compatibility',
+    version: COMPAT_RULE_VERSION,
+
+    plan(context): PlannedCheck[] {
+      const checks: PlannedCheck[] = [];
+      for (const env of defaultEnvironments(context)) {
+        for (const ruleId of COMPAT_RULES) {
+          checks.push({
+            ruleId,
+            ruleVersion: COMPAT_RULE_VERSION,
+            targetId: context.targetUrl,
+            environment: env,
+          });
+        }
+      }
+      return checks;
+    },
+
+    async run(context) {
+      const collectedArtifacts: Evidence[] = [];
+      const observations = context.observations.pages.map((p) => ({
+        targetId: p.url,
+        finalUrl: p.finalUrl,
+        environment: p.environment,
+        snapshot: p.snapshot,
+        evidenceIds: p.evidenceIds,
+      }));
+
+      const out = await evaluateCompatibility({
+        runId: context.runId,
+        targetId: context.targetUrl,
+        observations,
+        recordEvidence: async (evInput) => {
+          const ev = await context.recordEvidence(evInput);
+          collectedArtifacts.push(ev);
+          return ev;
+        },
+        planned: true,
+      });
+
+      return {
+        runId: context.runId,
+        results: [...out.results],
+        findings: [...out.findings],
+        coverage: [...out.coverage],
         artifacts: collectedArtifacts,
       };
     },

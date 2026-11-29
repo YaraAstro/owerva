@@ -10,6 +10,7 @@ export const AuditorName = z.enum([
   'responsive',
   'security',
   'discoverability',
+  'compatibility',
   'http',
   'accessibility',
   'performance',
