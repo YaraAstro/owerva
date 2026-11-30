@@ -13,10 +13,11 @@ Per the P3 security specification, high-impact features remain **disabled by def
 
 ## Sign-off Status
 
-| Gate Item                          | Automated Lab Tests                                  | Independent Reviewer Sign-off |
-| ---------------------------------- | ---------------------------------------------------- | ----------------------------- |
-| T30 ApprovalRecord & Snapshot      | Implemented & tested                                 | `PENDING_INDEPENDENT_REVIEW`  |
-| T30 Secret Boundaries & Quarantine | Implemented & tested                                 | `PENDING_INDEPENDENT_REVIEW`  |
-| T30 Worker Contract & Containment  | Implemented & tested                                 | `PENDING_INDEPENDENT_REVIEW`  |
-| T30 Rootless Podman Verification   | Rootless `podman-machine-default` (`rootless: true`) verified | `PENDING_INDEPENDENT_REVIEW`  |
-| T31–T33 Active / External Modes    | Disabled by default (`deeperScanningEnabled: false`) | `PENDING_INDEPENDENT_REVIEW`  |
+| Gate Item                          | Automated Lab Tests                                                                 | Independent Reviewer Sign-off |
+| ---------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------- |
+| T30 ApprovalRecord & Snapshot      | Implemented & tested                                                                | `PENDING_INDEPENDENT_REVIEW`  |
+| T30 Secret Boundaries & Quarantine | Implemented & tested                                                                | `PENDING_INDEPENDENT_REVIEW`  |
+| T30 Worker Contract & Containment  | Implemented & tested                                                                | `PENDING_INDEPENDENT_REVIEW`  |
+| T30 Rootless Podman Verification   | Rootless `podman-machine-default` (`rootless: true`) verified                       | `PENDING_INDEPENDENT_REVIEW`  |
+| T31 ZAP & `testssl.sh` Integration | Passive fixture-only adapter & worker verified (`docs/security/zap-integration.md`) | `PENDING_INDEPENDENT_REVIEW`  |
+| T31–T33 Active / External Modes    | Disabled by default (`deeperScanningEnabled: false`)                                | `PENDING_INDEPENDENT_REVIEW`  |

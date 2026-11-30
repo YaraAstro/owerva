@@ -14,7 +14,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@owerva/adapter-zap": "workspace:*",
     "@owerva/core": "workspace:*",
+    "@owerva/evidence": "workspace:*",
     "@owerva/schema": "workspace:*",
     "@owerva/scope": "workspace:*"
   }

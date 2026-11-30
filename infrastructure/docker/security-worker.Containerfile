@@ -15,6 +15,7 @@ WORKDIR /app
 COPY --chown=65532:65532 packages/schema/dist ./packages/schema/dist
 COPY --chown=65532:65532 packages/scope/dist ./packages/scope/dist
 COPY --chown=65532:65532 packages/evidence/dist ./packages/evidence/dist
+COPY --chown=65532:65532 packages/adapters/zap/dist ./packages/adapters/zap/dist
 COPY --chown=65532:65532 packages/core/dist ./packages/core/dist
 COPY --chown=65532:65532 workers/security/dist ./workers/security/dist
 

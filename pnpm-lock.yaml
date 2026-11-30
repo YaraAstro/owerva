@@ -96,6 +96,24 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  packages/adapters/zap:
+    dependencies:
+      '@owerva/evidence':
+        specifier: workspace:*
+        version: link:../../evidence
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../schema
+      '@owerva/scope':
+        specifier: workspace:*
+        version: link:../../scope
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   packages/auditors/compatibility:
     dependencies:
       '@owerva/browser':
@@ -333,9 +351,15 @@ importers:
 
   workers/security:
     dependencies:
+      '@owerva/adapter-zap':
+        specifier: workspace:*
+        version: link:../../packages/adapters/zap
       '@owerva/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@owerva/evidence':
+        specifier: workspace:*
+        version: link:../../packages/evidence
       '@owerva/schema':
         specifier: workspace:*
         version: link:../../packages/schema
