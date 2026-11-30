@@ -144,6 +144,30 @@ program
   .version(TOOL_VERSION);
 
 program
+  .command("scan-hosted")
+  .description(
+    "Inspect an authorized public HTTPS site with a passive HEAD request",
+  )
+  .argument("<url>", "HTTPS URL of a site you are authorized to inspect")
+  .requiredOption(
+    "--authorized",
+    "Confirm you are authorized to inspect this site",
+  )
+  .action(async (url: string) => {
+    try {
+      const { inspectHostedSite } = await import("@owerva/core");
+      process.stdout.write(
+        `${JSON.stringify(await inspectHostedSite(url), null, 2)}\n`,
+      );
+    } catch (err) {
+      process.stderr.write(
+        `Error: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
+      process.exitCode = EXIT_CODES.INVALID_CONFIG;
+    }
+  });
+
+program
   .command("doctor")
   .description("Check local Node.js environment and CLI readiness")
   .action(() => {

@@ -1,6 +1,6 @@
 # P3 Security Review & Enablement Gate (T30–T33)
 
-**Current Posture:** `DEEPER_SCANNING_DISABLED` (fail-closed)
+**Current Posture:** `DEEPER_SCANNING_DISABLED` (fail-closed). The CLI's separate `scan-hosted` command permits only a bounded, unauthenticated HTTPS `HEAD` check of an explicitly named public origin; it does not invoke the browser or external scanners.
 
 ## Mandatory Independent Review Gate
 
@@ -20,4 +20,4 @@ Per the P3 security specification, high-impact features remain **disabled by def
 | T30 Worker Contract & Containment  | Implemented & tested                                                                | `PENDING_INDEPENDENT_REVIEW`  |
 | T30 Rootless Podman Verification   | Rootless `podman-machine-default` (`rootless: true`) verified                       | `PENDING_INDEPENDENT_REVIEW`  |
 | T31 ZAP & `testssl.sh` Integration | Passive fixture-only adapter & worker verified (`docs/security/zap-integration.md`) | `PENDING_INDEPENDENT_REVIEW`  |
-| T31–T33 Active / External Modes    | Disabled by default (`deeperScanningEnabled: false`)                                | `PENDING_INDEPENDENT_REVIEW`  |
+| T31–T33 Active / Full External Modes | Disabled by default (`deeperScanningEnabled: false`, `allowNonFixtureModes: false`); the narrow `scan-hosted` header check is separate | `PENDING_INDEPENDENT_REVIEW`  |

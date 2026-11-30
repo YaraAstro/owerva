@@ -52,7 +52,18 @@ node fixtures/web/server.mjs
 node apps/cli/dist/index.js scan http://127.0.0.1:4173/good --profile fixture --format json
 ```
 
+### Inspecting a Hosted Site
+
+For a site you are authorized to inspect, run a bounded, unauthenticated HTTPS header check:
+
+```powershell
+node apps/cli/dist/index.js scan-hosted https://your-site.vercel.app/ --authorized
+```
+
+This sends one `HEAD` request to the named origin and follows at most two same-origin redirects. It reports the HTTP status and selected security/response headers. It does not render pages, crawl links, run accessibility or visual checks, or perform active security testing. Private and loopback DNS answers are rejected. The full `scan` command remains fixture-only until browser egress containment is implemented and verified.
+
 Other CLI subcommands:
+
 - `owerva doctor` — check runtime environment and browser availability
 - `owerva compare` — compare baseline and latest `results.json` runs
 - `owerva report` — render JSON or offline HTML reports from saved run results
