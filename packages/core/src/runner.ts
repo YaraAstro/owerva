@@ -1,44 +1,51 @@
-import { randomBytes } from 'node:crypto';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import {
-  openApprovedPage,
-  type BrowserLauncher,
-} from '@owerva/browser';
-import { saveConfigSnapshot, type ResolvedConfig } from '@owerva/config';
-import { EvidenceStore } from '@owerva/evidence';
+import { randomBytes } from "node:crypto";
+import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { openApprovedPage, type BrowserLauncher } from "@owerva/browser";
+import { saveConfigSnapshot, type ResolvedConfig } from "@owerva/config";
+import { EvidenceStore } from "@owerva/evidence";
 import {
   AuditResult,
   AuditRun,
   RunEvent,
+  type ApprovalMode,
+  type ApprovalRecord,
+  type ApprovalSnapshot,
   type PlannedMatrix,
   type RunStage,
-} from '@owerva/schema';
+} from "@owerva/schema";
 import {
   BudgetTracker,
   constrainedFetch,
+  createApprovalSnapshot,
   createScopePolicy,
+  evaluateApproval,
   evaluateScopePolicy,
   type DnsResolver,
   type PinnedTransport,
   type ScopePolicyOptions,
-} from '@owerva/scope';
+} from "@owerva/scope";
 import {
   type Auditor,
   type AuditorContext,
   type RecordEvidenceInput,
-} from './auditor.js';
-import { executeAuditPlan } from './execute.js';
-import { computeExitCode, EXIT_CODES, type ExitCode } from './exit-codes.js';
+} from "./auditor.js";
+import { executeAuditPlan } from "./execute.js";
+import { computeExitCode, EXIT_CODES, type ExitCode } from "./exit-codes.js";
 import {
   AUDITOR_ALLOWLIST,
   createAuditPlan,
   selectAllowedAuditors,
-} from './plan.js';
+} from "./plan.js";
+import {
+  assertNoPayloadSecrets,
+  WorkerSecretBroker,
+  type SecretProvider,
+} from "./secrets.js";
 
 export { AUDITOR_ALLOWLIST };
 
-export const TOOL_VERSION = '0.2.0-pre';
+export const TOOL_VERSION = "0.2.0-pre";
 
 export interface RunAuditOptions {
   readonly resolvedConfig: ResolvedConfig;
@@ -48,6 +55,15 @@ export interface RunAuditOptions {
   readonly auditorTimeoutMs?: number;
   readonly concurrency?: number;
   readonly scopePolicyOptions?: ScopePolicyOptions;
+  readonly approval?: ApprovalRecord | ApprovalSnapshot;
+  readonly requestedMode?: ApprovalMode;
+  readonly requestedTestAccountRef?: string;
+  readonly deeperScanningEnabled?: boolean;
+  readonly allowAuthenticatedCapture?: boolean;
+  readonly lookupLiveApproval?: (
+    approvalId: string,
+  ) => ApprovalRecord | undefined;
+  readonly secretProvider?: SecretProvider;
   readonly resolver?: DnsResolver;
   readonly transport?: PinnedTransport;
   readonly browserLauncher?: BrowserLauncher;
@@ -67,7 +83,7 @@ export class ConfigValidationError extends Error {
   readonly code = EXIT_CODES.INVALID_CONFIG;
   constructor(message: string) {
     super(message);
-    this.name = 'ConfigValidationError';
+    this.name = "ConfigValidationError";
   }
 }
 
@@ -75,21 +91,29 @@ async function writeAtomicFile(
   targetPath: string,
   content: string | Buffer,
 ): Promise<void> {
-  await mkdir(path.dirname(targetPath), { recursive: true });
-  const tempPath = `${targetPath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
-  await writeFile(tempPath, content);
+  const dir = path.dirname(targetPath);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const tempPath = `${targetPath}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+  await writeFile(tempPath, content, { mode: 0o600 });
   await rename(tempPath, targetPath);
+  try {
+    await chmod(targetPath, 0o600);
+  } catch {
+    // Non-POSIX filesystems ignore POSIX permission bits
+  }
 }
 
 function generateRunId(): string {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  return `run-${stamp}-${randomBytes(4).toString('hex')}`;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return `run-${stamp}-${randomBytes(4).toString("hex")}`;
 }
 
-export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput> {
+export async function runAudit(
+  options: RunAuditOptions,
+): Promise<RunAuditOutput> {
   const {
     resolvedConfig,
-    artifactsRoot = path.resolve('artifacts'),
+    artifactsRoot = path.resolve("artifacts"),
     auditorTimeoutMs,
     concurrency,
     scopePolicyOptions,
@@ -100,19 +124,54 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
   } = options;
   const config = resolvedConfig.config;
 
-  // Step 1: Validate scope and deadline before scheduling anything
+  // Step 1: Validate scope, approval, secret boundaries, and deadline before scheduling anything
+  assertNoPayloadSecrets(config, "config");
+
+  const requestedMode: ApprovalMode = options.requestedMode ?? "passive";
+  const requiresApproval =
+    options.approval !== undefined ||
+    config.scope.mode !== "fixture" ||
+    requestedMode !== "passive" ||
+    options.requestedTestAccountRef !== undefined;
+
+  if (requiresApproval) {
+    const schedulingCheck = evaluateApproval({
+      approval: options.approval,
+      targetUrl: config.target.baseUrl,
+      environment: config.scope.mode,
+      requestedMode,
+      authenticated: options.requestedTestAccountRef !== undefined,
+      ...(options.requestedTestAccountRef !== undefined
+        ? { requestedTestAccountRef: options.requestedTestAccountRef }
+        : {}),
+      deeperScanningEnabled: options.deeperScanningEnabled ?? false,
+      requestedLimits: {
+        maxRequests: config.scope.maxRequests,
+        maxDurationMs: config.scope.maxDurationMs,
+      },
+      ...(options.lookupLiveApproval
+        ? { lookupLiveApproval: options.lookupLiveApproval }
+        : {}),
+    });
+    if (!schedulingCheck.allowed) {
+      throw new ConfigValidationError(
+        `Approval check failed before scheduling (${schedulingCheck.code}): ${schedulingCheck.reason}`,
+      );
+    }
+  }
+
   const policy = createScopePolicy(config, scopePolicyOptions);
   const targetCheck = evaluateScopePolicy(policy, config.target.baseUrl);
   if (!policy || !targetCheck.allowed) {
     throw new ConfigValidationError(
       targetCheck.allowed
-        ? 'Invalid scope policy'
+        ? "Invalid scope policy"
         : `Target URL rejected by scope policy: ${targetCheck.reason}`,
     );
   }
 
   if (config.scope.maxDurationMs <= 0) {
-    throw new ConfigValidationError('maxDurationMs must be positive');
+    throw new ConfigValidationError("maxDurationMs must be positive");
   }
 
   const budget = new BudgetTracker(config.scope);
@@ -121,8 +180,8 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
 
   const linkAbort = () => {
     if (!runController.signal.aborted) {
-      runController.abort(options.signal?.reason ?? new Error('Run cancelled'));
-      budget.cancel('External cancellation signal received');
+      runController.abort(options.signal?.reason ?? new Error("Run cancelled"));
+      budget.cancel("External cancellation signal received");
     }
   };
 
@@ -130,18 +189,34 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     if (options.signal.aborted) {
       linkAbort();
     } else {
-      options.signal.addEventListener('abort', linkAbort, { once: true });
+      options.signal.addEventListener("abort", linkAbort, { once: true });
     }
   }
 
   // Step 2: Generate run ID, create artifacts/<runId>/, persist initial manifest & config snapshot
   const runId = generateRunId();
   const artifactDir = path.resolve(artifactsRoot, runId);
-  await mkdir(artifactDir, { recursive: true });
+  await mkdir(artifactDir, { recursive: true, mode: 0o700 });
   await saveConfigSnapshot(
     resolvedConfig,
-    path.join(artifactDir, 'config.snapshot.json'),
+    path.join(artifactDir, "config.snapshot.json"),
   );
+
+  let approvalSnapshot: Readonly<ApprovalSnapshot> | undefined;
+  if (options.approval) {
+    approvalSnapshot =
+      "snapshotId" in options.approval
+        ? options.approval
+        : createApprovalSnapshot(options.approval, {
+            snapshotId: `snap-${runId}`,
+            jobId: `job-${runId}`,
+            runId,
+          });
+    await writeAtomicFile(
+      path.join(artifactDir, "approval.snapshot.json"),
+      `${JSON.stringify(approvalSnapshot, null, 2)}\n`,
+    );
+  }
 
   const startedAt = new Date().toISOString();
   const environmentVersions: Record<string, string> = {
@@ -165,13 +240,13 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     onEvent?.(event);
   };
 
-  let runState: AuditRun['state'] = 'validating';
-  const manifestPath = path.join(artifactDir, 'manifest.json');
-  const resultsPath = path.join(artifactDir, 'results.json');
-  const eventsPath = path.join(artifactDir, 'events.json');
+  let runState: AuditRun["state"] = "validating";
+  const manifestPath = path.join(artifactDir, "manifest.json");
+  const resultsPath = path.join(artifactDir, "results.json");
+  const eventsPath = path.join(artifactDir, "events.json");
 
   const writeManifest = async (
-    plannedWork: AuditRun['plannedWork'],
+    plannedWork: AuditRun["plannedWork"],
     resultIds: string[],
     finishedAt?: string,
     plannedMatrix?: PlannedMatrix,
@@ -186,9 +261,18 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
       state: runState,
       plannedWork,
       ...(plannedMatrix !== undefined ? { plannedMatrix } : {}),
+      ...(approvalSnapshot !== undefined
+        ? {
+            approvalSnapshotId: approvalSnapshot.snapshotId,
+            approvalDigest: approvalSnapshot.approvalDigest,
+          }
+        : {}),
       resultIds,
     });
-    await writeAtomicFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    await writeAtomicFile(
+      manifestPath,
+      `${JSON.stringify(manifest, null, 2)}\n`,
+    );
     return manifest;
   };
 
@@ -201,18 +285,56 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
 
   try {
     await writeManifest(plannedWork, []);
-    await emitEvent('init', `Run ${runId} validating config and scope`);
+    await emitEvent("init", `Run ${runId} validating config and scope`);
 
     // Step 3: Transition validating -> discovering -> planning
-    runState = 'discovering';
-    await emitEvent('discover', `Discovering target ${targetCheck.normalized}`);
+    runState = "discovering";
+    await emitEvent("discover", `Discovering target ${targetCheck.normalized}`);
 
     const activeAuditors: readonly Auditor[] =
       options.auditors ?? selectAllowedAuditors(config.auditors);
 
+    const secretBroker = options.secretProvider
+      ? new WorkerSecretBroker(options.secretProvider)
+      : undefined;
+
+    if (
+      secretBroker &&
+      approvalSnapshot &&
+      options.requestedTestAccountRef !== undefined
+    ) {
+      await secretBroker.acquireWorkerInjector({
+        snapshot: approvalSnapshot,
+        workerKind: "browser",
+        targetUrl: targetCheck.normalized,
+        requestedMode,
+        accountRef: options.requestedTestAccountRef,
+        deeperScanningEnabled: options.deeperScanningEnabled ?? false,
+        ...(options.lookupLiveApproval
+          ? { lookupLiveApproval: options.lookupLiveApproval }
+          : {}),
+      });
+    }
+
     const evidenceStore = new EvidenceStore({
       runId,
       runRoot: artifactDir,
+      authenticated: options.requestedTestAccountRef !== undefined,
+      allowAuthenticatedCapture: options.allowAuthenticatedCapture ?? false,
+      ...(secretBroker
+        ? {
+            activeSecretLeases: secretBroker.getActiveLeasesForRedaction(),
+            onSecretLeak: async (incident) => {
+              await secretBroker.revokeForIncident({
+                ...(incident.credentialRef
+                  ? { credentialRef: incident.credentialRef }
+                  : {}),
+                ...(incident.leaseId ? { leaseId: incident.leaseId } : {}),
+                reason: `Accidental secret detected in ${incident.kind} (${incident.incidentId})`,
+              });
+            },
+          }
+        : {}),
     });
 
     const context: AuditorContext = {
@@ -268,16 +390,43 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     plannedMatrix = plan.matrixPlan.toPlannedMatrix();
 
     // Persist explicit browser/viewport matrix in manifest BEFORE executing any checks
-    runState = 'running';
+    runState = "running";
     await writeManifest(plannedWork, [], undefined, plannedMatrix);
     await emitEvent(
-      'audit',
-      `Planned matrix: browsers=[${plannedMatrix.browsers.join(', ')}], viewports=[${plannedMatrix.viewports.map((v) => `${v.width}x${v.height}`).join(', ')}], workItems=${plannedMatrix.cardinality}`,
+      "audit",
+      `Planned matrix: browsers=[${plannedMatrix.browsers.join(", ")}], viewports=[${plannedMatrix.viewports.map((v) => `${v.width}x${v.height}`).join(", ")}], workItems=${plannedMatrix.cardinality}`,
     );
     await emitEvent(
-      'audit',
+      "audit",
       `Executing ${plan.activeAuditors.length} auditor(s) with ${plannedWork.totalChecks} planned check(s)`,
     );
+
+    // Re-check approval expiry and revocation immediately before execution
+    if (requiresApproval) {
+      const executionCheck = evaluateApproval({
+        approval: approvalSnapshot ?? options.approval,
+        targetUrl: targetCheck.normalized,
+        environment: config.scope.mode,
+        requestedMode,
+        authenticated: options.requestedTestAccountRef !== undefined,
+        ...(options.requestedTestAccountRef !== undefined
+          ? { requestedTestAccountRef: options.requestedTestAccountRef }
+          : {}),
+        deeperScanningEnabled: options.deeperScanningEnabled ?? false,
+        requestedLimits: {
+          maxRequests: config.scope.maxRequests,
+          maxDurationMs: config.scope.maxDurationMs,
+        },
+        ...(options.lookupLiveApproval
+          ? { lookupLiveApproval: options.lookupLiveApproval }
+          : {}),
+      });
+      if (!executionCheck.allowed) {
+        throw new ConfigValidationError(
+          `Approval check failed before execution (${executionCheck.code}): ${executionCheck.reason}`,
+        );
+      }
+    }
 
     // Step 4: Execute plan (sequentially by default; bounded concurrency only when requested)
     const effectiveTimeoutMs = auditorTimeoutMs ?? config.scope.maxDurationMs;
@@ -292,8 +441,8 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     });
 
     // Step 5: Transition to analyzing and finalize artifacts atomically
-    runState = 'analyzing';
-    await emitEvent('report', 'Finalizing audit results and manifest');
+    runState = "analyzing";
+    await emitEvent("report", "Finalizing audit results and manifest");
 
     const finalEnvelope = AuditResult.parse({
       runId,
@@ -304,17 +453,20 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     });
 
     if (runController.signal.aborted) {
-      runState = 'cancelled';
+      runState = "cancelled";
     } else if (executed.hadAuditorFailure && executed.hadAuditorSuccess) {
-      runState = 'partial';
+      runState = "partial";
     } else if (executed.hadAuditorFailure) {
-      runState = 'failed';
+      runState = "failed";
     } else {
-      runState = 'completed';
+      runState = "completed";
     }
 
     const finishedAt = new Date().toISOString();
-    await emitEvent('finalize', `Run ${runId} finished with state '${runState}'`);
+    await emitEvent(
+      "finalize",
+      `Run ${runId} finished with state '${runState}'`,
+    );
 
     const resultIds = finalEnvelope.results.map(
       (r, idx) => `${r.ruleId}#${idx}`,
@@ -323,10 +475,7 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
       resultsPath,
       `${JSON.stringify(finalEnvelope, null, 2)}\n`,
     );
-    await writeAtomicFile(
-      eventsPath,
-      `${JSON.stringify(events, null, 2)}\n`,
-    );
+    await writeAtomicFile(eventsPath, `${JSON.stringify(events, null, 2)}\n`);
     const finalManifest = await writeManifest(
       plannedWork,
       resultIds,
@@ -351,7 +500,7 @@ export async function runAudit(options: RunAuditOptions): Promise<RunAuditOutput
     primaryError = err;
   } finally {
     if (options.signal) {
-      options.signal.removeEventListener('abort', linkAbort);
+      options.signal.removeEventListener("abort", linkAbort);
     }
     // Step 6: Close browser/transport/child resources without swallowing errors
     for (const cleanup of cleanups.splice(0).reverse()) {

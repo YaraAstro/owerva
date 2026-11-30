@@ -316,6 +316,42 @@ importers:
         specifier: workspace:*
         version: link:../schema
 
+  workers/browser:
+    dependencies:
+      '@owerva/browser':
+        specifier: workspace:*
+        version: link:../../packages/browser
+      '@owerva/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
+      '@owerva/scope':
+        specifier: workspace:*
+        version: link:../../packages/scope
+
+  workers/security:
+    dependencies:
+      '@owerva/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
+      '@owerva/scope':
+        specifier: workspace:*
+        version: link:../../packages/scope
+
+  workers/source:
+    dependencies:
+      '@owerva/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
+
 packages:
 
   '@axe-core/playwright@4.14.1':

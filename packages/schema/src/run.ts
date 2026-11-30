@@ -1,21 +1,21 @@
-import { z } from 'zod';
-import { BrowserName, Viewport } from './config.js';
+import { z } from "zod";
+import { BrowserName, Viewport } from "./config.js";
 
 export const Sha256Hex = z.string().regex(/^[a-f0-9]{64}$/, {
-  message: 'Must be a lowercase 64-character hex SHA-256 digest',
+  message: "Must be a lowercase 64-character hex SHA-256 digest",
 });
 export type Sha256Hex = z.infer<typeof Sha256Hex>;
 
 export const RunState = z.enum([
-  'queued',
-  'validating',
-  'discovering',
-  'running',
-  'analyzing',
-  'completed',
-  'partial',
-  'failed',
-  'cancelled',
+  "queued",
+  "validating",
+  "discovering",
+  "running",
+  "analyzing",
+  "completed",
+  "partial",
+  "failed",
+  "cancelled",
 ]);
 export type RunState = z.infer<typeof RunState>;
 
@@ -79,6 +79,8 @@ export const AuditRun = z
     state: RunState,
     plannedWork: PlannedWork,
     plannedMatrix: PlannedMatrix.optional(),
+    approvalSnapshotId: z.string().min(1).optional(),
+    approvalDigest: Sha256Hex.optional(),
     resultIds: z.array(z.string().min(1)),
   })
   .strict();

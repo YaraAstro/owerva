@@ -1,0 +1,95 @@
+# Reference OCI isolation topology for Owerva workers.
+# Compatible with Podman (netavark) and Docker; see docs/deployment/compatibility.md
+# for tested Podman runtime behavior on Windows WSL2 and Linux.
+#
+# Security boundaries enforced here:
+# - Separate management plane (mgmt_net) from untrusted execution (untrusted_exec_net).
+# - Workers are NEVER attached to mgmt_net (no direct DB or queue access).
+# - No host sockets (/var/run/docker.sock, podman.sock), no host networking, no broad mounts.
+# - Read-only rootfs, all Linux capabilities dropped, no-new-privileges, bounded CPU/RAM/PIDs.
+# - NOTE: Containers alone are NOT a sufficient hostile-code sandbox; use gVisor (runsc),
+#   Kata Containers, or Firecracker microVMs if executing untrusted third-party code.
+
+networks:
+  mgmt_net:
+    driver: bridge
+    internal: true
+  untrusted_exec_net:
+    driver: bridge
+    internal: true
+
+services:
+  broker:
+    image: docker.io/library/node:22.20.0-bookworm-slim
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - mgmt_net
+      - untrusted_exec_net
+    cpus: "1.0"
+    mem_limit: "512m"
+    pids_limit: 128
+    command: ["node", "-e", "console.log('Owerva narrow broker placeholder')"]
+
+  browser-worker:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/browser-worker.Containerfile
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - untrusted_exec_net
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+      - /scratch:rw,noexec,nosuid,nodev,size=256m
+    cpus: "1.0"
+    mem_limit: "1024m"
+    pids_limit: 256
+    environment:
+      OWERA_EGRESS_BROKER: "http://broker:8443"
+
+  security-worker:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/security-worker.Containerfile
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - untrusted_exec_net
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+      - /scratch:rw,noexec,nosuid,nodev,size=128m
+    cpus: "1.0"
+    mem_limit: "512m"
+    pids_limit: 128
+    environment:
+      OWERA_DEEPER_SCANNING_ENABLED: "0"
+
+  source-worker:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/source-worker.Containerfile
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    network_mode: "none"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+      - /scratch:rw,noexec,nosuid,nodev,size=128m
+    cpus: "1.0"
+    mem_limit: "512m"
+    pids_limit: 128

@@ -1,0 +1,21 @@
+{
+  "name": "@owerva/worker-security",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@owerva/core": "workspace:*",
+    "@owerva/schema": "workspace:*",
+    "@owerva/scope": "workspace:*"
+  }
+}

@@ -1,19 +1,23 @@
-import { z } from 'zod';
-import { Sha256Hex } from './run.js';
+import { z } from "zod";
+import { Sha256Hex } from "./run.js";
 
 export const EvidenceKind = z.enum([
-  'screenshot',
-  'dom-snapshot',
-  'har',
-  'trace',
-  'console-log',
-  'network-log',
-  'metrics',
-  'config-snapshot',
+  "screenshot",
+  "dom-snapshot",
+  "har",
+  "trace",
+  "console-log",
+  "network-log",
+  "metrics",
+  "config-snapshot",
+  "approval-snapshot",
+  "quarantine-report",
+  'approval-snapshot',
+  'quarantine-report',
 ]);
 export type EvidenceKind = z.infer<typeof EvidenceKind>;
 
-export const RedactionStatus = z.enum(['none', 'redacted', 'not-applicable']);
+export const RedactionStatus = z.enum(["none", "redacted", "not-applicable"]);
 export type RedactionStatus = z.infer<typeof RedactionStatus>;
 
 const RelativeArtifactKey = z
@@ -21,10 +25,10 @@ const RelativeArtifactKey = z
   .min(1)
   .refine(
     (value) =>
-      !value.startsWith('/') &&
-      !value.startsWith('\\') &&
-      !value.split(/[\\/]/).includes('..'),
-    { message: 'relativeKey must be a safe relative path without traversal' },
+      !value.startsWith("/") &&
+      !value.startsWith("\\") &&
+      !value.split(/[\\/]/).includes(".."),
+    { message: "relativeKey must be a safe relative path without traversal" },
   );
 
 export const Evidence = z
