@@ -18,7 +18,7 @@ export type ZapProfileName =
   "fixture-passive" | "passive-observation" | "active-approved";
 
 const SAFE_REPORT_FILE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\.json$/;
-const SAFE_PATH_RE = /^[a-zA-Z0-9_./:-]+$/;
+const SAFE_PATH_RE = /^[a-zA-Z0-9_./:#!{}-]+$/;
 
 export const TranslateZapPlanInputSchema = z
   .object({
