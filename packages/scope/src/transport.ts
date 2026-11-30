@@ -1,9 +1,9 @@
-import { lookup as dnsLookup } from 'node:dns/promises';
-import http from 'node:http';
-import https from 'node:https';
-import net from 'node:net';
-import { BudgetTracker, type RequestCategory } from './budget.js';
-import { evaluateScopePolicy, type ScopePolicy } from './policy.js';
+import { lookup as dnsLookup } from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import { BudgetTracker, type RequestCategory } from "./budget.js";
+import { evaluateScopePolicy, type ScopePolicy } from "./policy.js";
 
 export interface ResolvedAddress {
   readonly address: string;
@@ -18,6 +18,7 @@ export interface PinnedTransportRequest {
   readonly family: 4 | 6;
   readonly method: string;
   readonly headers: Record<string, string>;
+  readonly body?: Buffer | string;
   readonly signal: AbortSignal;
 }
 
@@ -37,6 +38,8 @@ export interface ConstrainedFetchOptions {
   readonly category?: RequestCategory;
   readonly method?: string;
   readonly headers?: Record<string, string>;
+  readonly body?: Buffer | string;
+  readonly followRedirects?: boolean;
   readonly maxRedirects?: number;
   readonly resolver?: DnsResolver;
   readonly transport?: PinnedTransport;
@@ -44,7 +47,7 @@ export interface ConstrainedFetchOptions {
 
 export type ConstrainedFetchResult =
   | {
-      readonly outcome: 'completed';
+      readonly outcome: "completed";
       readonly status: number;
       readonly headers: Record<string, string | string[] | undefined>;
       readonly body: Buffer;
@@ -53,21 +56,21 @@ export type ConstrainedFetchResult =
       readonly redirectsFollowed: number;
     }
   | {
-      readonly outcome: 'not-tested' | 'scanner-error';
+      readonly outcome: "not-tested" | "scanner-error";
       readonly reason: string;
     };
 
 export type IpClassification =
-  | 'loopback'
-  | 'private'
-  | 'link-local'
-  | 'cgnat'
-  | 'multicast'
-  | 'reserved'
-  | 'public';
+  | "loopback"
+  | "private"
+  | "link-local"
+  | "cgnat"
+  | "multicast"
+  | "reserved"
+  | "public";
 
 function ipv4ToInt(ip: string): number | null {
-  const parts = ip.split('.');
+  const parts = ip.split(".");
   if (parts.length !== 4) return null;
   let value = 0;
   for (const part of parts) {
@@ -85,50 +88,53 @@ function classifyIpv4Int(addr: number): IpClassification {
   const b2 = (addr >>> 8) & 0xff;
 
   // 0.0.0.0/8 (this network)
-  if (b0 === 0) return 'reserved';
+  if (b0 === 0) return "reserved";
   // 10.0.0.0/8 (RFC 1918)
-  if (b0 === 10) return 'private';
+  if (b0 === 10) return "private";
   // 100.64.0.0/10 (CGNAT RFC 6598)
-  if (b0 === 100 && b1 >= 64 && b1 <= 127) return 'cgnat';
+  if (b0 === 100 && b1 >= 64 && b1 <= 127) return "cgnat";
   // 127.0.0.0/8 (loopback)
-  if (b0 === 127) return 'loopback';
+  if (b0 === 127) return "loopback";
   // 169.254.0.0/16 (link-local & cloud metadata 169.254.169.254)
-  if (b0 === 169 && b1 === 254) return 'link-local';
+  if (b0 === 169 && b1 === 254) return "link-local";
   // 172.16.0.0/12 (RFC 1918)
-  if (b0 === 172 && b1 >= 16 && b1 <= 31) return 'private';
+  if (b0 === 172 && b1 >= 16 && b1 <= 31) return "private";
   // 192.0.0.0/24 (IETF protocol assignments) & 192.0.2.0/24 (TEST-NET-1)
-  if (b0 === 192 && b1 === 0 && (b2 === 0 || b2 === 2)) return 'reserved';
+  if (b0 === 192 && b1 === 0 && (b2 === 0 || b2 === 2)) return "reserved";
   // 192.168.0.0/16 (RFC 1918)
-  if (b0 === 192 && b1 === 168) return 'private';
+  if (b0 === 192 && b1 === 168) return "private";
   // 198.18.0.0/15 (benchmarking)
-  if (b0 === 198 && (b1 === 18 || b1 === 19)) return 'reserved';
+  if (b0 === 198 && (b1 === 18 || b1 === 19)) return "reserved";
   // 198.51.100.0/24 (TEST-NET-2) & 203.0.113.0/24 (TEST-NET-3)
-  if ((b0 === 198 && b1 === 51 && b2 === 100) || (b0 === 203 && b1 === 0 && b2 === 113)) {
-    return 'reserved';
+  if (
+    (b0 === 198 && b1 === 51 && b2 === 100) ||
+    (b0 === 203 && b1 === 0 && b2 === 113)
+  ) {
+    return "reserved";
   }
   // 224.0.0.0/4 (multicast)
-  if (b0 >= 224 && b0 <= 239) return 'multicast';
+  if (b0 >= 224 && b0 <= 239) return "multicast";
   // 240.0.0.0/4 (reserved / broadcast)
-  if (b0 >= 240) return 'reserved';
+  if (b0 >= 240) return "reserved";
 
-  return 'public';
+  return "public";
 }
 
 function expandIpv6Hextets(ip: string): number[] | null {
-  const zoneIdx = ip.indexOf('%');
+  const zoneIdx = ip.indexOf("%");
   const clean = zoneIdx === -1 ? ip : ip.slice(0, zoneIdx);
   const lower = clean.toLowerCase();
 
-  const doubleColonParts = lower.split('::');
+  const doubleColonParts = lower.split("::");
   if (doubleColonParts.length > 2) return null;
 
   const parseSide = (side: string): number[] | null => {
-    if (side === '') return [];
-    const tokens = side.split(':');
+    if (side === "") return [];
+    const tokens = side.split(":");
     const out: number[] = [];
     for (let i = 0; i < tokens.length; i += 1) {
       const token = tokens[i]!;
-      if (token.includes('.')) {
+      if (token.includes(".")) {
         if (i !== tokens.length - 1) return null;
         const v4 = ipv4ToInt(token);
         if (v4 === null) return null;
@@ -141,14 +147,14 @@ function expandIpv6Hextets(ip: string): number[] | null {
     return out;
   };
 
-  const left = parseSide(doubleColonParts[0] ?? '');
+  const left = parseSide(doubleColonParts[0] ?? "");
   if (left === null) return null;
 
   if (doubleColonParts.length === 1) {
     return left.length === 8 ? left : null;
   }
 
-  const right = parseSide(doubleColonParts[1] ?? '');
+  const right = parseSide(doubleColonParts[1] ?? "");
   if (right === null) return null;
   const missing = 8 - (left.length + right.length);
   if (missing < 1) return null;
@@ -157,9 +163,8 @@ function expandIpv6Hextets(ip: string): number[] | null {
 }
 
 export function classifyIpAddress(rawIp: string): IpClassification {
-  const stripped = rawIp.startsWith('[') && rawIp.endsWith(']')
-    ? rawIp.slice(1, -1)
-    : rawIp;
+  const stripped =
+    rawIp.startsWith("[") && rawIp.endsWith("]") ? rawIp.slice(1, -1) : rawIp;
 
   const v4 = ipv4ToInt(stripped);
   if (v4 !== null) {
@@ -168,16 +173,16 @@ export function classifyIpAddress(rawIp: string): IpClassification {
 
   const hextets = expandIpv6Hextets(stripped);
   if (hextets === null) {
-    return 'reserved';
+    return "reserved";
   }
 
   const isAllZeroPrefix = (count: number) =>
     hextets.slice(0, count).every((h) => h === 0);
 
   // :: (unspecified)
-  if (isAllZeroPrefix(8)) return 'reserved';
+  if (isAllZeroPrefix(8)) return "reserved";
   // ::1 (loopback)
-  if (isAllZeroPrefix(7) && hextets[7] === 1) return 'loopback';
+  if (isAllZeroPrefix(7) && hextets[7] === 1) return "loopback";
 
   // ::ffff:0:0/96 (IPv4-mapped IPv6) or ::0:0/96 (IPv4-compatible)
   if (isAllZeroPrefix(5) && (hextets[5] === 0xffff || hextets[5] === 0)) {
@@ -196,28 +201,33 @@ export function classifyIpAddress(rawIp: string): IpClassification {
   }
 
   // fc00::/7 (Unique Local Address)
-  if ((hextets[0]! & 0xfe00) === 0xfc00) return 'private';
+  if ((hextets[0]! & 0xfe00) === 0xfc00) return "private";
   // fe80::/10 (Link-local)
-  if ((hextets[0]! & 0xffc0) === 0xfe80) return 'link-local';
+  if ((hextets[0]! & 0xffc0) === 0xfe80) return "link-local";
   // ff00::/8 (Multicast)
-  if ((hextets[0]! & 0xff00) === 0xff00) return 'multicast';
+  if ((hextets[0]! & 0xff00) === 0xff00) return "multicast";
   // 2001:db8::/32 (Documentation)
-  if (hextets[0] === 0x2001 && hextets[1] === 0x0db8) return 'reserved';
+  if (hextets[0] === 0x2001 && hextets[1] === 0x0db8) return "reserved";
   // 2001::/32 (Teredo) or 2002::/16 (6to4) - disallow tunneling prefixes
-  if ((hextets[0] === 0x2001 && hextets[1] === 0x0000) || hextets[0] === 0x2002) {
-    return 'reserved';
+  if (
+    (hextets[0] === 0x2001 && hextets[1] === 0x0000) ||
+    hextets[0] === 0x2002
+  ) {
+    return "reserved";
   }
 
-  return 'public';
+  return "public";
 }
 
 export function validateResolvedAddress(
   ip: string,
   policy: ScopePolicy,
-): { readonly allowed: true } | { readonly allowed: false; readonly reason: string } {
+):
+  | { readonly allowed: true }
+  | { readonly allowed: false; readonly reason: string } {
   const classification = classifyIpAddress(ip);
-  if (policy.mode === 'fixture') {
-    if (classification !== 'loopback') {
+  if (policy.mode === "fixture") {
+    if (classification !== "loopback") {
       return {
         allowed: false,
         reason: `Fixture mode requires loopback IP, rejected '${ip}' (${classification})`,
@@ -226,7 +236,7 @@ export function validateResolvedAddress(
     return { allowed: true };
   }
 
-  if (classification !== 'public') {
+  if (classification !== "public") {
     return {
       allowed: false,
       reason: `Address '${ip}' (${classification}) is forbidden in '${policy.mode}' mode`,
@@ -237,7 +247,7 @@ export function validateResolvedAddress(
 
 export const defaultDnsResolver: DnsResolver = async (hostname: string) => {
   const cleanHost =
-    hostname.startsWith('[') && hostname.endsWith(']')
+    hostname.startsWith("[") && hostname.endsWith("]")
       ? hostname.slice(1, -1)
       : hostname;
 
@@ -259,22 +269,38 @@ export const defaultDnsResolver: DnsResolver = async (hostname: string) => {
  */
 export const defaultPinnedTransport: PinnedTransport = (req) =>
   new Promise((resolve, reject) => {
-    const isHttps = req.url.protocol === 'https:';
+    const isHttps = req.url.protocol === "https:";
     const client = isHttps ? https : http;
     const defaultPort = isHttps ? 443 : 80;
     const port = req.url.port ? Number(req.url.port) : defaultPort;
 
+    const bodyBuf =
+      req.body === undefined
+        ? undefined
+        : Buffer.isBuffer(req.body)
+          ? req.body
+          : Buffer.from(req.body, "utf8");
+    const headers: Record<string, string> = { ...req.headers };
+    if (
+      bodyBuf !== undefined &&
+      !Object.keys(headers).some((k) => k.toLowerCase() === "content-length")
+    ) {
+      headers["Content-Length"] = String(bodyBuf.byteLength);
+    }
+
     const clientReq = client.request(
       {
-        hostname: req.url.hostname.replace(/^\[|\]$/g, ''),
+        hostname: req.url.hostname.replace(/^\[|\]$/g, ""),
         port,
         path: `${req.url.pathname}${req.url.search}`,
         method: req.method,
-        headers: req.headers,
+        headers,
         signal: req.signal,
         lookup: (_hostname, options, callback) => {
           if (options.all) {
-            callback(null, [{ address: req.pinnedAddress, family: req.family }]);
+            callback(null, [
+              { address: req.pinnedAddress, family: req.family },
+            ]);
           } else {
             callback(null, req.pinnedAddress, req.family);
           }
@@ -282,19 +308,22 @@ export const defaultPinnedTransport: PinnedTransport = (req) =>
       },
       (res) => {
         const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => {
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
           resolve({
             status: res.statusCode ?? 0,
             headers: res.headers,
             body: Buffer.concat(chunks),
           });
         });
-        res.on('error', reject);
+        res.on("error", reject);
       },
     );
 
-    clientReq.on('error', reject);
+    clientReq.on("error", reject);
+    if (bodyBuf !== undefined) {
+      clientReq.write(bodyBuf);
+    }
     clientReq.end();
   });
 
@@ -307,9 +336,11 @@ export async function constrainedFetch(
   const {
     policy,
     budget,
-    category = 'navigation',
-    method = 'GET',
+    category = "navigation",
+    method = "GET",
     headers = {},
+    body,
+    followRedirects = true,
     maxRedirects = 5,
     resolver = defaultDnsResolver,
     transport = defaultPinnedTransport,
@@ -317,8 +348,8 @@ export async function constrainedFetch(
 
   if (!policy) {
     return {
-      outcome: 'not-tested',
-      reason: 'Scope policy unavailable (fail closed)',
+      outcome: "not-tested",
+      reason: "Scope policy unavailable (fail closed)",
     };
   }
 
@@ -329,13 +360,13 @@ export async function constrainedFetch(
     const policyDecision = evaluateScopePolicy(policy, currentUrl);
     if (!policyDecision.allowed) {
       return {
-        outcome: 'not-tested',
+        outcome: "not-tested",
         reason: policyDecision.reason,
       };
     }
 
     const requestCategory: RequestCategory =
-      redirectsFollowed > 0 ? 'redirect' : category;
+      redirectsFollowed > 0 ? "redirect" : category;
     const budgetCheck = budget.reserveRequest(requestCategory);
     if (!budgetCheck.allowed) {
       return {
@@ -349,7 +380,7 @@ export async function constrainedFetch(
       resolvedAddresses = await resolver(policyDecision.url.hostname);
     } catch (err) {
       return {
-        outcome: 'scanner-error',
+        outcome: "scanner-error",
         reason: `DNS resolution failed for '${policyDecision.url.hostname}': ${
           err instanceof Error ? err.message : String(err)
         }`,
@@ -358,7 +389,7 @@ export async function constrainedFetch(
 
     if (resolvedAddresses.length === 0) {
       return {
-        outcome: 'scanner-error',
+        outcome: "scanner-error",
         reason: `DNS resolution returned no addresses for '${policyDecision.url.hostname}'`,
       };
     }
@@ -368,7 +399,7 @@ export async function constrainedFetch(
       const addrCheck = validateResolvedAddress(entry.address, policy);
       if (!addrCheck.allowed) {
         return {
-          outcome: 'not-tested',
+          outcome: "not-tested",
           reason: addrCheck.reason,
         };
       }
@@ -383,11 +414,12 @@ export async function constrainedFetch(
         family: pinned.family,
         method,
         headers,
+        ...(body !== undefined && redirectsFollowed === 0 ? { body } : {}),
         signal: budget.signal,
       });
     } catch (err) {
       return {
-        outcome: budget.cancelled ? 'not-tested' : 'scanner-error',
+        outcome: budget.cancelled ? "not-tested" : "scanner-error",
         reason: `Transport error for '${policyDecision.normalized}': ${
           err instanceof Error ? err.message : String(err)
         }`,
@@ -402,18 +434,20 @@ export async function constrainedFetch(
       };
     }
 
-    if (REDIRECT_STATUSES.has(response.status)) {
+    if (REDIRECT_STATUSES.has(response.status) && followRedirects) {
       const rawLocation = response.headers.location;
-      const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
+      const location = Array.isArray(rawLocation)
+        ? rawLocation[0]
+        : rawLocation;
       if (!location) {
         return {
-          outcome: 'scanner-error',
+          outcome: "scanner-error",
           reason: `Redirect status ${response.status} missing Location header`,
         };
       }
       if (redirectsFollowed >= maxRedirects) {
         return {
-          outcome: 'not-tested',
+          outcome: "not-tested",
           reason: `Maximum redirect hops (${maxRedirects}) exceeded`,
         };
       }
@@ -422,7 +456,7 @@ export async function constrainedFetch(
         currentUrl = new URL(location, policyDecision.url).toString();
       } catch {
         return {
-          outcome: 'not-tested',
+          outcome: "not-tested",
           reason: `Malformed redirect Location '${location}'`,
         };
       }
@@ -431,7 +465,7 @@ export async function constrainedFetch(
     }
 
     return {
-      outcome: 'completed',
+      outcome: "completed",
       status: response.status,
       headers: response.headers,
       body: response.body,

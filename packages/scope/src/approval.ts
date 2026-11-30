@@ -234,6 +234,13 @@ export function evaluateApproval(
     );
   }
 
+  if (effectiveRecord.reviewer.status === "rejected") {
+    return deny(
+      "REVIEWER_APPROVAL_REQUIRED",
+      `Approval '${effectiveRecord.approvalId}' was rejected by senior reviewer`,
+    );
+  }
+
   const nowMs =
     request.now instanceof Date
       ? request.now.getTime()
