@@ -18,5 +18,5 @@ Per the P3 security specification, high-impact features remain **disabled by def
 | T30 ApprovalRecord & Snapshot      | Implemented & tested                                 | `PENDING_INDEPENDENT_REVIEW`  |
 | T30 Secret Boundaries & Quarantine | Implemented & tested                                 | `PENDING_INDEPENDENT_REVIEW`  |
 | T30 Worker Contract & Containment  | Implemented & tested                                 | `PENDING_INDEPENDENT_REVIEW`  |
-| T30 Rootless Podman Verification   | Rootful WSL2 VM tested; rootless gap recorded        | `PENDING_INDEPENDENT_REVIEW`  |
+| T30 Rootless Podman Verification   | Rootless `podman-machine-default` (`rootless: true`) verified | `PENDING_INDEPENDENT_REVIEW`  |
 | T31–T33 Active / External Modes    | Disabled by default (`deeperScanningEnabled: false`) | `PENDING_INDEPENDENT_REVIEW`  |

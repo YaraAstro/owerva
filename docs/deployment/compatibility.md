@@ -12,15 +12,15 @@ This document records **actually tested** Podman runtime capabilities, limitatio
 - **Network Stack:** `netavark 2.1.0` + `aardvark-dns 2.1.0` + `pasta`
 - **MAC / Seccomp:** `seccompEnabled: true` (`/usr/share/containers/seccomp.json`); `apparmorEnabled: false`; `selinuxEnabled: false`
 
-## Observed Runtime Mode Note (`Rootful` vs `Rootless`)
+## Observed Runtime Mode (`Rootless` Verified)
 
-- `podman machine inspect podman-machine-default` and `podman info` observed:
-  - `Rootful: true`
-  - `security.rootless: false`
-  - `host.idMappings: null`
-  - `host.remoteSocket.path: unix:///run/podman/podman.sock`
-- **Implication:** Although containers execute inside the isolated WSL2 VM and drop to non-root `--user=65532:65532` with `--cap-drop=ALL`, the Podman service inside `podman-machine-default` is currently **rootful**.
-- **Required action before enabling deeper scanning:** Switch the machine to rootless mode (`podman machine stop`, `podman machine set --rootful=false`, `podman machine start`) or run on a native rootless Linux host and re-verify `podman info` (`security.rootless: true` and populated `uidmap`/`gidmap`).
+- After switching via `podman machine set --rootful=false`, `podman info` observed:
+  - `security.rootless: true`
+  - `remoteSocket.path: unix:///run/user/1000/podman/podman.sock`
+  - `store.graphRoot: /home/user/.local/share/containers/storage`
+  - `host.idMappings`: `uidmap` and `gidmap` active (`container_id 0 -> host_id 1000`, `1 -> 524288` size `1000000`)
+  - `ociRuntime`: `crun 1.31` (`/run/user/1000/crun`), `cgroupVersion: v2`, `networkBackend: netavark 2.1.0`, `rootlessNetworkCmd: pasta`
+- Note: Deeper/active scanning (`deeperScanningEnabled`) remains disabled by default until independent senior security review is completed (`docs/security/p3-review-status.md`).
 
 ## Observed Isolation & Policy Test Results
 
@@ -37,7 +37,7 @@ All probes below were executed directly against `podman-machine-default` using `
 | Internal isolated bridge                  | `podman network create --internal ow_test_internal` (`netavark`) | `wget http://1.1.1.1` -> `Network unreachable`                                                   | Verified         |
 | PID ceiling (`cgroup v2`)                 | `--pids-limit=8`                                                 | Forking 10 children -> `sh: can't fork: Resource temporarily unavailable`                        | Verified         |
 | CPU & memory limits                       | `--cpus=0.5 --memory=32m --memory-swap=32m`                      | Accepted and enforced by `systemd` / `crun` `cgroup v2`                                          | Verified         |
-| Rootless daemon mode                      | `podman info` (`security.rootless`)                              | Reported `false` (`Rootful: true` on `podman-machine-default`)                                   | Gap (documented) |
+| Rootless daemon mode                      | `podman info` (`security.rootless`)                              | `security.rootless: true` with `uidmap`/`gidmap` (`1000`, `524288:1000000`)                        | Verified         |
 | Docker Compose (`compose.isolation.yaml`) | Static reference topology                                        | Not executed directly via `podman-compose` in this session; `podman run` flags verified directly | Reference only   |
 
 ## Podman vs Docker Differences Recorded
