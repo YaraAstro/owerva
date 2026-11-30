@@ -170,6 +170,31 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
     });
     expect(badPath.allowed).toBe(false);
 
+    const windowsTempPath = String.raw`C:\Users\runner admin\AppData\Local\Temp\owerva (CI) #!{job}`;
+    const windowsPlan = translateZapPlan({
+      config,
+      approval,
+      requestedMode: "passive",
+      reportDir: windowsTempPath,
+    });
+    expect(windowsPlan.allowed).toBe(true);
+    if (windowsPlan.allowed) {
+      const reportJob = windowsPlan.plan.jobs.find(
+        (job) => job.type === "report",
+      );
+      expect(reportJob?.parameters.reportDir).toBe(
+        windowsTempPath.replace(/\\/g, "/"),
+      );
+    }
+
+    const controlPath = translateZapPlan({
+      config,
+      approval,
+      requestedMode: "passive",
+      reportDir: "/tmp/unsafe\npath",
+    });
+    expect(controlPath.allowed).toBe(false);
+
     // Public staging profile cannot enable active mode without T30 deeperScanningEnabled + reviewer approval
     const stagingConfig = loadConfigFromString(
       JSON.stringify({

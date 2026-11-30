@@ -18,7 +18,6 @@ export type ZapProfileName =
   "fixture-passive" | "passive-observation" | "active-approved";
 
 const SAFE_REPORT_FILE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\.json$/;
-const SAFE_PATH_RE = /^[a-zA-Z0-9_./:#!{}-]+$/;
 
 export const TranslateZapPlanInputSchema = z
   .object({
@@ -209,9 +208,10 @@ function escapeRegexLiteral(raw: string): string {
 function assertSafeReportPath(dir: string, file: string): void {
   const normalizedDir = dir.replace(/\\/g, "/");
   if (
-    normalizedDir.includes("..") ||
-    normalizedDir.includes("\0") ||
-    !SAFE_PATH_RE.test(normalizedDir)
+    normalizedDir.split("/").includes("..") ||
+    [...normalizedDir].some(
+      (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
+    )
   ) {
     throw new Error(`Unsafe reportDir '${dir}'`);
   }
