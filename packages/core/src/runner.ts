@@ -32,6 +32,7 @@ import {
 } from "./auditor.js";
 import { executeAuditPlan } from "./execute.js";
 import { computeExitCode, EXIT_CODES, type ExitCode } from "./exit-codes.js";
+import { ConfigValidationError, TOOL_VERSION } from "./meta.js";
 import {
   AUDITOR_ALLOWLIST,
   createAuditPlan,
@@ -43,9 +44,7 @@ import {
   type SecretProvider,
 } from "./secrets.js";
 
-export { AUDITOR_ALLOWLIST };
-
-export const TOOL_VERSION = "0.2.0-pre";
+export { AUDITOR_ALLOWLIST, ConfigValidationError, TOOL_VERSION };
 
 export interface RunAuditOptions {
   readonly resolvedConfig: ResolvedConfig;
@@ -77,14 +76,6 @@ export interface RunAuditOutput {
   readonly exitCode: ExitCode;
   readonly artifactDir: string;
   readonly isStubCoverageOnly: boolean;
-}
-
-export class ConfigValidationError extends Error {
-  readonly code = EXIT_CODES.INVALID_CONFIG;
-  constructor(message: string) {
-    super(message);
-    this.name = "ConfigValidationError";
-  }
 }
 
 async function writeAtomicFile(

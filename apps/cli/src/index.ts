@@ -11,18 +11,17 @@ import {
   ConfigValidationError,
   EXIT_CODES,
   TOOL_VERSION,
-  formatAuditReport,
-  runAudit,
-  type ReportFormat,
-} from '@owerva/core';
+} from '@owerva/core/meta';
 import { compareRuns, type RunComparisonMetadata } from '@owerva/findings';
 import {
   PolicyThresholdConfigSchema,
   evaluatePolicy,
 } from '@owerva/policy';
 import {
+  formatAuditReport,
   formatCanonicalJsonReport,
   formatHtmlReport,
+  type ReportFormat,
 } from '@owerva/reporters';
 import { AuditResult, AuditRun } from '@owerva/schema';
 
@@ -181,6 +180,7 @@ program
     try {
       const format = parseFormat(opts.format);
       const resolvedConfig = await resolveScanConfig(urlArg, opts);
+      const { runAudit } = await import('@owerva/core');
 
       const output = await runAudit({
         resolvedConfig,
