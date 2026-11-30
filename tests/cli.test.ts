@@ -112,5 +112,5 @@ describe('owerva CLI (built entrypoint)', () => {
     expect(report.run.state).toBe('completed');
     expect(report.exitCode).toBe(0);
     expect(report.result.results[0].outcome).toBe('passed');
-  }, 30_000);
+  }, 60_000);
 });

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="0" y1="0" x2="518.569" y2="987.751" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0b141c"/>
+      <stop offset="0.55" stop-color="#0d1c26"/>
+      <stop offset="1" stop-color="#0b1720"/>
+    </linearGradient>
+    <radialGradient id="radial-gradient-1" cx="0" cy="0" r="576" gradientTransform="matrix(1 0 0 0.525 1056 88.2)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1b4d54" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#113138" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#0b141c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="radial-gradient-2" cx="0" cy="0" r="504" gradientTransform="matrix(1 0 0 0.525 144 554.4)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#13343d" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#0b141c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <title>hero.svg</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M20 0 L1180 0 C1191.046 0 1200 8.954 1200 20 L1200 610 C1200 621.046 1191.046 630 1180 630 L20 630 C8.954 630 0 621.046 0 610 L0 20 C0 8.954 8.954 0 20 0 Z" fill="url(#linear-gradient-1)"/>
+    <path d="M20 0 L1180 0 C1191.046 0 1200 8.954 1200 20 L1200 610 C1200 621.046 1191.046 630 1180 630 L20 630 C8.954 630 0 621.046 0 610 L0 20 C0 8.954 8.954 0 20 0 Z" fill="url(#radial-gradient-1)"/>
+    <path d="M20 0 L1180 0 C1191.046 0 1200 8.954 1200 20 L1200 610 C1200 621.046 1191.046 630 1180 630 L20 630 C8.954 630 0 621.046 0 610 L0 20 C0 8.954 8.954 0 20 0 Z" fill="url(#radial-gradient-2)"/>
+    <path d="M20 0.5 L1180 0.5 C1190.77 0.5 1199.5 9.23 1199.5 20 L1199.5 610 C1199.5 620.77 1190.77 629.5 1180 629.5 L20 629.5 C9.23 629.5 0.5 620.77 0.5 610 L0.5 20 C0.5 9.23 9.23 0.5 20 0.5 Z" fill="none" stroke="#1e293b"/>
+    <text transform="matrix(1 0 0 1 72 102)" x="0" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="13" font-weight="bold" fill="#6ee7b7" letter-spacing="2.6"><tspan x="0" y="0">OPEN-SOURCE WEB INTELLIGENCE</tspan></text>
+    <g>
+      <path d="M1024 62 L1092 62 C1094.209 62 1096 63.791 1096 66 L1096 66 C1096 68.209 1094.209 70 1092 70 L1024 70 C1021.791 70 1020 68.209 1020 66 L1020 66 C1020 63.791 1021.791 62 1024 62 Z" fill="#6ee7b7"/>
+      <path d="M1024 96 L1070 96 C1072.209 96 1074 97.791 1074 100 L1074 100 C1074 102.209 1072.209 104 1070 104 L1024 104 C1021.791 104 1020 102.209 1020 100 L1020 100 C1020 97.791 1021.791 96 1024 96 Z" fill="#6ee7b7"/>
+      <circle cx="1092" cy="100" r="10" fill="#a5b4fc"/>
+      <circle cx="1092" cy="100" r="3" fill="#ffffff"/>
+      <path d="M1024 130 L1092 130 C1094.209 130 1096 131.791 1096 134 L1096 134 C1096 136.209 1094.209 138 1092 138 L1024 138 C1021.791 138 1020 136.209 1020 134 L1020 134 C1020 131.791 1021.791 130 1024 130 Z" fill="#6ee7b7"/>
+    </g>
+    <text transform="matrix(1 0 0 1 68 274)" x="0" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="108" font-weight="900" fill="#f1f5f9" letter-spacing="-3"><tspan x="0" y="0">OWERVA</tspan></text>
+    <circle cx="586" cy="260" r="14" fill="#6ee7b7"/>
+    <text transform="matrix(1 0 0 1 72 334)" x="0" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="29" font-weight="bold" fill="#f8fafc" letter-spacing="-0.4"><tspan x="0" y="0">Open Web Evaluation, Reliability, Verification &amp; Auditing</tspan></text>
+    <text transform="matrix(1 0 0 1 72 382)" x="0" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="19" fill="#94a3b8"><tspan x="0" y="0">Evidence-driven website inspection platform — from browser UX, visual baselines, and performance</tspan></text>
+    <text transform="matrix(1 0 0 1 72 410)" x="0" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="19" fill="#94a3b8"><tspan x="0" y="0">to authorized security, accessibility, network resilience, compatibility, and privacy telemetry.</tspan></text>
+    <g>
+      <path d="M79 444 L149 444 C152.866 444 156 447.134 156 451 L156 471 C156 474.866 152.866 478 149 478 L79 478 C75.134 478 72 474.866 72 471 L72 451 C72 447.134 75.134 444 79 444 Z" fill="#13222d" stroke="#2c3e4c"/>
+      <text transform="matrix(1 0 0 1 113.55 466)" x="0.45" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#cbd5e1" letter-spacing="0.9" text-anchor="middle"><tspan x="0.45" y="0">UI / UX</tspan></text>
+      <path d="M175 444 L263 444 C266.866 444 270 447.134 270 451 L270 471 C270 474.866 266.866 478 263 478 L175 478 C171.134 478 168 474.866 168 471 L168 451 C168 447.134 171.134 444 175 444 Z" fill="#13222d" stroke="#2c3e4c"/>
+      <text transform="matrix(1 0 0 1 218.55 466)" x="0.45" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#cbd5e1" letter-spacing="0.9" text-anchor="middle"><tspan x="0.45" y="0">SECURITY</tspan></text>
+      <path d="M289 444 L411 444 C414.866 444 418 447.134 418 451 L418 471 C418 474.866 414.866 478 411 478 L289 478 C285.134 478 282 474.866 282 471 L282 451 C282 447.134 285.134 444 289 444 Z" fill="#13222d" stroke="#2c3e4c"/>
+      <text transform="matrix(1 0 0 1 349.55 466)" x="0.45" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#cbd5e1" letter-spacing="0.9" text-anchor="middle"><tspan x="0.45" y="0">PERFORMANCE</tspan></text>
+      <path d="M437 444 L557 444 C560.866 444 564 447.134 564 451 L564 471 C564 474.866 560.866 478 557 478 L437 478 C433.134 478 430 474.866 430 471 L430 451 C430 447.134 433.134 444 437 444 Z" fill="#13222d" stroke="#2c3e4c"/>
+      <text transform="matrix(1 0 0 1 496.55 466)" x="0.45" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#cbd5e1" letter-spacing="0.9" text-anchor="middle"><tspan x="0.45" y="0">ACCESSIBILITY</tspan></text>
+      <path d="M583 444 L683 444 C686.866 444 690 447.134 690 451 L690 471 C690 474.866 686.866 478 683 478 L583 478 C579.134 478 576 474.866 576 471 L576 451 C576 447.134 579.134 444 583 444 Z" fill="#13222d" stroke="#2c3e4c"/>
+      <text transform="matrix(1 0 0 1 632.55 466)" x="0.45" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#cbd5e1" letter-spacing="0.9" text-anchor="middle"><tspan x="0.45" y="0">RELIABILITY</tspan></text>
+      <path d="M709 444 L833 444 C836.866 444 840 447.134 840 451 L840 471 C840 474.866 836.866 478 833 478 L709 478 C705.134 478 702 474.866 702 471 L702 451 C702 447.134 705.134 444 709 444 Z" fill="#13222d" stroke="#2c3e4c"/>
+      <text transform="matrix(1 0 0 1 770.55 466)" x="0.45" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#cbd5e1" letter-spacing="0.9" text-anchor="middle"><tspan x="0.45" y="0">COMPATIBILITY</tspan></text>
+    </g>
+    <line x1="72" y1="534" x2="1128" y2="534" fill="#000000" stroke="#1e2f3d"/>
+    <text transform="matrix(1 0 0 1 72 574)" x="0" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="15" fill="#7b8fa1"><tspan x="0" y="0">Inspect beyond the surface.</tspan></text>
+    <text transform="matrix(1 0 0 1 1128 574)" x="0" y="0" xml:space="preserve" font-family="Inter, sans-serif" font-size="15" fill="#7b8fa1" text-anchor="end"><tspan x="0" y="0">v0.2.0-pre · November 2026</tspan></text>
+  </g>
+</svg>

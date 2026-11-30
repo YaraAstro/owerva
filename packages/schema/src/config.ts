@@ -1,33 +1,33 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 export const SCHEMA_VERSION = 1 as const;
 
-export const BrowserName = z.enum(['chromium', 'firefox', 'webkit']);
+export const BrowserName = z.enum(["chromium", "firefox", "webkit"]);
 export type BrowserName = z.infer<typeof BrowserName>;
 
 export const AuditorName = z.enum([
-  'navigation',
-  'responsive',
-  'security',
-  'discoverability',
-  'compatibility',
-  'experience',
-  'visual',
-  'reliability',
-  'privacy',
-  'http',
-  'accessibility',
-  'performance',
+  "navigation",
+  "responsive",
+  "security",
+  "discoverability",
+  "compatibility",
+  "experience",
+  "visual",
+  "reliability",
+  "privacy",
+  "http",
+  "accessibility",
+  "performance",
 ]);
 export type AuditorName = z.infer<typeof AuditorName>;
 
-export const AuditMode = z.enum(['fixture', 'local', 'staging', 'production']);
+export const AuditMode = z.enum(["fixture", "local", "staging", "production"]);
 export type AuditMode = z.infer<typeof AuditMode>;
 
-export const AuditProfile = z.enum(['fixture', 'quick', 'standard', 'deep']);
+export const AuditProfile = z.enum(["fixture", "quick", "standard", "deep"]);
 export type AuditProfile = z.infer<typeof AuditProfile>;
 
-export const ScreenshotMode = z.enum(['never', 'on-failure', 'always']);
+export const ScreenshotMode = z.enum(["never", "on-failure", "always"]);
 export type ScreenshotMode = z.infer<typeof ScreenshotMode>;
 
 export const Viewport = z
@@ -53,15 +53,15 @@ const HttpUrl = z
     (value) => {
       try {
         const parsed = new URL(value);
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+        return parsed.protocol === "http:" || parsed.protocol === "https:";
       } catch {
         return false;
       }
     },
-    { message: 'URL must use http or https scheme' },
+    { message: "URL must use http or https scheme" },
   );
 
-const OriginUrl = z
+export const OriginUrl = z
   .string()
   .url()
   .refine(
@@ -69,17 +69,20 @@ const OriginUrl = z
       try {
         const parsed = new URL(value);
         return (
-          (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
           parsed.origin === value
         );
       } catch {
         return false;
       }
     },
-    { message: 'Allowed origin must be an http/https origin without path or query' },
+    {
+      message:
+        "Allowed origin must be an http/https origin without path or query",
+    },
   );
 
-const PathPrefix = z.string().min(1).startsWith('/');
+export const PathPrefix = z.string().min(1).startsWith("/");
 
 export const TargetConfig = z
   .object({
