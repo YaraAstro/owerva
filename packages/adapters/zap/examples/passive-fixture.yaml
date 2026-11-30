@@ -1,0 +1,42 @@
+# Reference ZAP Automation Framework plan (passive observations only)
+# Modeled on official ZAP Automation Framework examples for isolated fixture verification.
+# Do NOT pass user-edited templates directly; production runs use buildZapAutomationPlan().
+env:
+  contexts:
+    - name: "owerva-fixture-passive"
+      urls:
+        - "http://127.0.0.1:4173"
+      includePaths:
+        - "http://127.0.0.1:4173/.*"
+      excludePaths: []
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: false
+jobs:
+  - type: "passiveScan-config"
+    parameters:
+      maxAlertsPerRule: 10
+      scanOnlyInScope: true
+      enableTags: false
+  - type: "spider"
+    parameters:
+      context: "owerva-fixture-passive"
+      url: "http://127.0.0.1:4173/good"
+      maxDuration: 1
+      maxDepth: 0
+      maxChildren: 1
+      acceptCookies: false
+      handleODataParametersVisited: false
+      threadCount: 1
+  - type: "passiveScan-wait"
+    parameters:
+      maxDuration: 1
+  - type: "report"
+    parameters:
+      template: "traditional-json-plus"
+      reportDir: "/zap/wrk"
+      reportFile: "zap-report.json"
+      reportTitle: "Owerva ZAP Passive Observation Report"
+      reportDescription: "Passive-only ZAP Automation Framework observation in isolated fixture environment."
+      displayReport: false
