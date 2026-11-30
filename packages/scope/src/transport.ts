@@ -272,8 +272,12 @@ export const defaultPinnedTransport: PinnedTransport = (req) =>
         method: req.method,
         headers: req.headers,
         signal: req.signal,
-        lookup: (_hostname, _options, callback) => {
-          callback(null, req.pinnedAddress, req.family);
+        lookup: (_hostname, options, callback) => {
+          if (options.all) {
+            callback(null, [{ address: req.pinnedAddress, family: req.family }]);
+          } else {
+            callback(null, req.pinnedAddress, req.family);
+          }
         },
       },
       (res) => {
