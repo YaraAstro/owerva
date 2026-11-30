@@ -31,7 +31,7 @@ import {
   type RecordEvidenceInput,
 } from "./auditor.js";
 import { executeAuditPlan } from "./execute.js";
-import { computeExitCode, EXIT_CODES, type ExitCode } from "./exit-codes.js";
+import { computeExitCode, type ExitCode } from "./exit-codes.js";
 import { ConfigValidationError, TOOL_VERSION } from "./meta.js";
 import {
   AUDITOR_ALLOWLIST,

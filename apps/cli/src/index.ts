@@ -1,34 +1,31 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { Command } from 'commander';
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { Command } from "commander";
 import {
   loadConfigFile,
   loadConfigFromString,
   type ResolvedConfig,
-} from '@owerva/config';
+} from "@owerva/config";
 import {
   ConfigValidationError,
   EXIT_CODES,
   TOOL_VERSION,
-} from '@owerva/core/meta';
-import { compareRuns, type RunComparisonMetadata } from '@owerva/findings';
-import {
-  PolicyThresholdConfigSchema,
-  evaluatePolicy,
-} from '@owerva/policy';
+} from "@owerva/core/meta";
+import { compareRuns, type RunComparisonMetadata } from "@owerva/findings";
+import { PolicyThresholdConfigSchema, evaluatePolicy } from "@owerva/policy";
 import {
   formatAuditReport,
   formatCanonicalJsonReport,
   formatHtmlReport,
   type ReportFormat,
-} from '@owerva/reporters';
-import { AuditResult, AuditRun } from '@owerva/schema';
+} from "@owerva/reporters";
+import { AuditResult, AuditRun } from "@owerva/schema";
 
 const APPROVED_FIXTURE_ORIGINS = new Set([
-  'http://127.0.0.1:4173',
-  'http://localhost:4173',
-  'http://[::1]:4173',
+  "http://127.0.0.1:4173",
+  "http://localhost:4173",
+  "http://[::1]:4173",
 ]);
 
 interface ScanCliOptions {
@@ -52,7 +49,7 @@ function buildFixturePresetConfig(
     throw new ConfigValidationError(
       `URL-only fixture preset only permits approved fixture origins (${Array.from(
         APPROVED_FIXTURE_ORIGINS,
-      ).join(', ')}); use --config for custom origins`,
+      ).join(", ")}); use --config for custom origins`,
     );
   }
 
@@ -62,11 +59,11 @@ function buildFixturePresetConfig(
       profile,
       target: { baseUrl: targetUrl },
       scope: {
-        mode: 'fixture',
+        mode: "fixture",
         allowedOrigins: [parsed.origin],
       },
     }),
-    { format: 'json' },
+    { format: "json" },
   );
 }
 
@@ -76,12 +73,12 @@ async function resolveScanConfig(
 ): Promise<ResolvedConfig> {
   if (urlArg && opts.config) {
     throw new ConfigValidationError(
-      'Ambiguous target: provide either [url] or --config <file>, not both',
+      "Ambiguous target: provide either [url] or --config <file>, not both",
     );
   }
   if (!urlArg && !opts.config) {
     throw new ConfigValidationError(
-      'Missing target: provide either [url] or --config <file>',
+      "Missing target: provide either [url] or --config <file>",
     );
   }
 
@@ -95,12 +92,12 @@ async function resolveScanConfig(
     return loaded;
   }
 
-  return buildFixturePresetConfig(urlArg!, opts.profile ?? 'quick');
+  return buildFixturePresetConfig(urlArg!, opts.profile ?? "quick");
 }
 
 function parseFormat(raw: string | undefined): ReportFormat {
-  const fmt = raw ?? 'text';
-  if (fmt !== 'json' && fmt !== 'text' && fmt !== 'html') {
+  const fmt = raw ?? "text";
+  if (fmt !== "json" && fmt !== "text" && fmt !== "html") {
     throw new ConfigValidationError(
       `Unsupported --format '${fmt}'; expected 'json', 'text', or 'html'`,
     );
@@ -112,11 +109,14 @@ async function loadResultAndManifest(resultsFilePath: string): Promise<{
   result: AuditResult;
   manifest?: AuditRun;
 }> {
-  const rawResult = await readFile(resultsFilePath, 'utf8');
+  const rawResult = await readFile(resultsFilePath, "utf8");
   const result = AuditResult.parse(JSON.parse(rawResult));
-  const manifestPath = path.join(path.dirname(resultsFilePath), 'manifest.json');
+  const manifestPath = path.join(
+    path.dirname(resultsFilePath),
+    "manifest.json",
+  );
   try {
-    const rawManifest = await readFile(manifestPath, 'utf8');
+    const rawManifest = await readFile(manifestPath, "utf8");
     const manifest = AuditRun.parse(JSON.parse(rawManifest));
     return { result, manifest };
   } catch {
@@ -139,15 +139,15 @@ function toComparisonMeta(
 const program = new Command();
 
 program
-  .name('owerva')
-  .description('Owerva deterministic web quality & security audit CLI')
+  .name("owerva")
+  .description("Owerva deterministic web quality & security audit CLI")
   .version(TOOL_VERSION);
 
 program
-  .command('doctor')
-  .description('Check local Node.js environment and CLI readiness')
+  .command("doctor")
+  .description("Check local Node.js environment and CLI readiness")
   .action(() => {
-    const major = Number(process.versions.node.split('.')[0] ?? '0');
+    const major = Number(process.versions.node.split(".")[0] ?? "0");
     const ok = major === 22;
     const report = {
       nodeVersion: process.version,
@@ -162,25 +162,25 @@ program
   });
 
 program
-  .command('scan')
-  .description('Run a constrained audit against a fixture URL or config file')
-  .argument('[url]', 'Approved fixture target URL')
-  .option('-c, --config <file>', 'Path to YAML or JSON audit config file')
-  .option('-p, --profile <name>', 'Config profile (quick, standard, deep)')
-  .option('-f, --format <format>', 'Output format (json or text)', 'text')
+  .command("scan")
+  .description("Run a constrained audit against a fixture URL or config file")
+  .argument("[url]", "Approved fixture target URL")
+  .option("-c, --config <file>", "Path to YAML or JSON audit config file")
+  .option("-p, --profile <name>", "Config profile (quick, standard, deep)")
+  .option("-f, --format <format>", "Output format (json or text)", "text")
   .action(async (urlArg: string | undefined, opts: ScanCliOptions) => {
     const controller = new AbortController();
     const onSignal = () => {
-      process.stderr.write('Cancellation signal received, stopping...\n');
-      controller.abort(new Error('Cancelled by user signal'));
+      process.stderr.write("Cancellation signal received, stopping...\n");
+      controller.abort(new Error("Cancelled by user signal"));
     };
-    process.once('SIGINT', onSignal);
-    process.once('SIGTERM', onSignal);
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
 
     try {
       const format = parseFormat(opts.format);
       const resolvedConfig = await resolveScanConfig(urlArg, opts);
-      const { runAudit } = await import('@owerva/core');
+      const { runAudit } = await import("@owerva/core");
 
       const output = await runAudit({
         resolvedConfig,
@@ -193,8 +193,8 @@ program
       });
 
       const notice = output.isStubCoverageOnly
-        ? 'Fixture-only stub check executed; real auditors are marked not-tested and this is not website quality coverage.'
-        : 'Audit execution completed.';
+        ? "Fixture-only stub check executed; real auditors are marked not-tested and this is not website quality coverage."
+        : "Audit execution completed.";
 
       const formatted = formatAuditReport(
         {
@@ -215,25 +215,29 @@ program
         process.exitCode = EXIT_CODES.CANCELLED;
       } else if (
         err instanceof ConfigValidationError ||
-        (err instanceof Error && err.name === 'ZodError')
+        (err instanceof Error && err.name === "ZodError")
       ) {
         process.exitCode = EXIT_CODES.INVALID_CONFIG;
       } else {
         process.exitCode = EXIT_CODES.INFRA_OR_INCOMPLETE;
       }
     } finally {
-      process.removeListener('SIGINT', onSignal);
-      process.removeListener('SIGTERM', onSignal);
+      process.removeListener("SIGINT", onSignal);
+      process.removeListener("SIGTERM", onSignal);
     }
   });
 
 program
-  .command('compare')
-  .description('Compare a baseline results.json against a latest results.json')
-  .argument('<baseline>', 'Path to baseline results.json')
-  .argument('<latest>', 'Path to latest results.json')
-  .option('--policy <file>', 'Optional JSON policy threshold config')
-  .option('-f, --format <format>', 'Output format (json, text, or html)', 'json')
+  .command("compare")
+  .description("Compare a baseline results.json against a latest results.json")
+  .argument("<baseline>", "Path to baseline results.json")
+  .argument("<latest>", "Path to latest results.json")
+  .option("--policy <file>", "Optional JSON policy threshold config")
+  .option(
+    "-f, --format <format>",
+    "Output format (json, text, or html)",
+    "json",
+  )
   .action(
     async (
       baselinePath: string,
@@ -249,15 +253,21 @@ program
 
         const policyConfig = opts.policy
           ? PolicyThresholdConfigSchema.parse(
-              JSON.parse(await readFile(opts.policy, 'utf8')),
+              JSON.parse(await readFile(opts.policy, "utf8")),
             )
           : undefined;
 
         const comparison = compareRuns({
           baseline: baseLoaded.result,
           latest: latestLoaded.result,
-          baselineMeta: toComparisonMeta(baseLoaded.result, baseLoaded.manifest),
-          latestMeta: toComparisonMeta(latestLoaded.result, latestLoaded.manifest),
+          baselineMeta: toComparisonMeta(
+            baseLoaded.result,
+            baseLoaded.manifest,
+          ),
+          latestMeta: toComparisonMeta(
+            latestLoaded.result,
+            latestLoaded.manifest,
+          ),
           ...(policyConfig ? { suppressions: policyConfig.suppressions } : {}),
         });
 
@@ -270,11 +280,11 @@ program
           ...(policyConfig ? { policyConfig } : {}),
         });
 
-        if (format === 'json') {
+        if (format === "json") {
           process.stdout.write(
             `${formatCanonicalJsonReport({ comparison, policy: policyEval })}\n`,
           );
-        } else if (format === 'html') {
+        } else if (format === "html") {
           process.stdout.write(
             `${formatHtmlReport({
               ...(latestLoaded.manifest ? { run: latestLoaded.manifest } : {}),
@@ -291,7 +301,7 @@ program
             `Policy Outcome: ${policyEval.outcome} (exit ${policyEval.exitCode})`,
             `Counts: new=${comparison.counts.new}, persisting=${comparison.counts.persisting}, resolved=${comparison.counts.resolved}, worsened=${comparison.counts.worsened}, suppressed=${comparison.counts.suppressed}, incomparable=${comparison.counts.incomparable}`,
           ];
-          process.stdout.write(`${lines.join('\n')}\n`);
+          process.stdout.write(`${lines.join("\n")}\n`);
         }
         process.exitCode = policyEval.exitCode;
       } catch (err) {
@@ -299,7 +309,7 @@ program
         process.stderr.write(`Error: ${message}\n`);
         process.exitCode =
           err instanceof ConfigValidationError ||
-          (err instanceof Error && err.name === 'ZodError')
+          (err instanceof Error && err.name === "ZodError")
             ? EXIT_CODES.INVALID_CONFIG
             : EXIT_CODES.INFRA_OR_INCOMPLETE;
       }
@@ -307,27 +317,28 @@ program
   );
 
 program
-  .command('report')
-  .description('Render a standalone report from a run results.json file')
-  .argument('<resultsFile>', 'Path to results.json')
-  .option('-f, --format <format>', 'Output format (html, json, or text)', 'html')
-  .option('-o, --out <file>', 'Optional output file path')
+  .command("report")
+  .description("Render a standalone report from a run results.json file")
+  .argument("<resultsFile>", "Path to results.json")
+  .option(
+    "-f, --format <format>",
+    "Output format (html, json, or text)",
+    "html",
+  )
+  .option("-o, --out <file>", "Optional output file path")
   .action(
-    async (
-      resultsPath: string,
-      opts: { format?: string; out?: string },
-    ) => {
+    async (resultsPath: string, opts: { format?: string; out?: string }) => {
       try {
-        const format = parseFormat(opts.format ?? 'html');
+        const format = parseFormat(opts.format ?? "html");
         const loaded = await loadResultAndManifest(resultsPath);
 
         let rendered: string;
-        if (format === 'html') {
+        if (format === "html") {
           rendered = formatHtmlReport({
             ...(loaded.manifest ? { run: loaded.manifest } : {}),
             result: loaded.result,
           });
-        } else if (format === 'json') {
+        } else if (format === "json") {
           rendered = formatCanonicalJsonReport({
             ...(loaded.manifest ? { run: loaded.manifest } : {}),
             result: loaded.result,
@@ -339,11 +350,11 @@ program
             `Findings: ${loaded.result.findings.length}`,
             `Coverage: ${loaded.result.coverage.length}`,
             `Artifacts: ${loaded.result.artifacts.length}`,
-          ].join('\n');
+          ].join("\n");
         }
 
         if (opts.out) {
-          await writeFile(opts.out, `${rendered}\n`, 'utf8');
+          await writeFile(opts.out, `${rendered}\n`, "utf8");
         } else {
           process.stdout.write(`${rendered}\n`);
         }
@@ -353,7 +364,7 @@ program
         process.stderr.write(`Error: ${message}\n`);
         process.exitCode =
           err instanceof ConfigValidationError ||
-          (err instanceof Error && err.name === 'ZodError')
+          (err instanceof Error && err.name === "ZodError")
             ? EXIT_CODES.INVALID_CONFIG
             : EXIT_CODES.INFRA_OR_INCOMPLETE;
       }
