@@ -15,7 +15,7 @@ Full third-party notices are maintained in [`packages/adapters/zap/NOTICE.md`](.
 
 - **Passive-only default:** `translateZapPlan` generates a deterministic ZAP Automation Framework YAML plan containing `passiveScan-config`, a strictly bounded `spider` (`maxDepth <= 2`, `maxChildren <= 50`, `threadCount: 1`, `acceptCookies: false`), `passiveScan-wait`, and `report` (`traditional-json-plus`).
 - **No automatic aggressive exploration:** `spiderAjax` and active fuzzing/attack modes are never generated and are rejected by `ZapAutomationPlanSchema`.
-- **Active mode disabled in public profiles:** `activeScan` is omitted unless `requestedMode === 'active-scan'`, `deeperScanningEnabled === true`, `ApprovalRecord` / `ApprovalSnapshot` is valid and unrevoked, and the T30 independent reviewer explicitly signed off on `active-scan` (plus `approvedEgress: true` for non-fixture environments).
+- **Active mode disabled in public profiles:** `activeScan` is omitted unless `requestedMode === 'active-scan'`, `deeperScanningEnabled === true`, and a valid, unrevoked `ApprovalRecord` / `ApprovalSnapshot` approves the mode and external egress where needed. V1 staging may use the temporary owner approval described in the [review status](./p3-review-status.md#temporary-v1-owner-approval).
 - **No user templates or arbitrary CLI flags:** Input is validated via strict Zod schemas (`TranslateZapPlanInputSchema`). Child execution uses argument arrays only (`shell: false`) with fixed allowlisted executables (`podman`, `docker`, `zap.sh`/`zap.bat`, `testssl.sh`).
 
 ## 3. Report Parsing, Verification & Sanitization
@@ -26,4 +26,4 @@ Full third-party notices are maintained in [`packages/adapters/zap/NOTICE.md`](.
 
 ## 4. Reviewer Gate
 
-Per [`docs/security/p3-review-status.md`](./p3-review-status.md), active and external modes remain disabled by default (`deeperScanningEnabled: false`, `allowNonFixtureModes: false`) until independent senior security review sign-off is recorded.
+Per [`docs/security/p3-review-status.md`](./p3-review-status.md), active and external modes remain disabled by default (`deeperScanningEnabled: false`, `allowNonFixtureModes: false`). A short-lived owner approval can defer independent review for v1 staging only; it does not enable the full CLI scan or waive containment requirements.

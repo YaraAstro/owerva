@@ -762,19 +762,6 @@ export async function verifyAuthorizationMatrix(
     });
   }
 
-  if (
-    matrix.requiresOwnerApproval &&
-    baselineApprovalCheck.record.reviewer.status !== "approved"
-  ) {
-    return denyAllRules({
-      applicationId: matrix.applicationId,
-      rules: matrix.rules,
-      baseUrl: baseDecision.normalized,
-      environment,
-      reason: `Approval denied (REVIEWER_APPROVAL_REQUIRED): Reviewer approval status is '${baselineApprovalCheck.record.reviewer.status}'`,
-    });
-  }
-
   const identityById = new Map(matrix.identities.map((id) => [id.id, id]));
 
   // Execute read-only rules before any authorized synthetic write rules (Step 2)

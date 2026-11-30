@@ -24,7 +24,7 @@ This document maps OWERVA's T32 authorization verification module (`packages/aud
 
 - **ELANDRO (`elandro-staging`):** Models public gallery browsing (paired with T21 `ELANDRO_GALLERY_ENQUIRY_JOURNEY`), enquiry ownership, curator role boundaries, session expiry, synthetic enquiry cleanup, and unknown embargo preview policy (`manual-review`).
 - **POBEMA (`pobema-staging`):** Models multi-store tenant boundaries (`pobema-store-north`, `pobema-store-south`), customer/staff/manager/admin role hierarchy, protected specification files, order approval workflow, synthetic order cleanup, and unknown cross-store shared draft policy (`manual-review`).
-- **Fail-closed real-application guard:** Both scenarios set `requiresOwnerApproval: true` and `requiresStagingFixturesAndOwnerCredentials: true`. Execution refuses (`not-tested`) unless `ScopePolicy` allows staging (`allowNonFixtureModes: true`), a valid `ApprovalSnapshot` with `reviewer.status === "approved"` and `reviewer.approvedEgress === true` is supplied, and `stagingFixturesReady` + `ownerCredentialsSupplied` are confirmed.
+- **Fail-closed real-application guard:** Both scenarios set `requiresOwnerApproval: true` and `requiresStagingFixturesAndOwnerCredentials: true`. Execution refuses (`not-tested`) unless `ScopePolicy` allows staging (`allowNonFixtureModes: true`), a valid `ApprovalSnapshot` with independent reviewer approval or a valid temporary v1 owner approval for staging and external egress is supplied, and `stagingFixturesReady` + `ownerCredentialsSupplied` are confirmed. See [the v1 owner approval policy](./p3-review-status.md#temporary-v1-owner-approval).
 
 ## 4. Senior Reviewer Checklist (2–3 h)
 

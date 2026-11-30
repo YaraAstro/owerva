@@ -100,6 +100,30 @@ export const ReviewerDecision = z
   });
 export type ReviewerDecision = z.infer<typeof ReviewerDecision>;
 
+/** Explicit, short-lived owner acceptance for v1 staging verification. */
+export const TemporaryOwnerApproval = z
+  .object({
+    ownerId: z.string().min(1),
+    writtenApprovalRef: z.string().min(1),
+    approvedAt: z.string().datetime(),
+    expiresAt: z.string().datetime(),
+    approvedModes: z.array(ApprovalMode).min(1),
+    approvedEgress: z.boolean(),
+    reason: z.string().min(1),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    const duration = Date.parse(val.expiresAt) - Date.parse(val.approvedAt);
+    if (duration <= 0 || duration > 30 * 24 * 60 * 60 * 1000) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expiresAt"],
+        message: "Temporary owner approval must expire within 30 days",
+      });
+    }
+  });
+export type TemporaryOwnerApproval = z.infer<typeof TemporaryOwnerApproval>;
+
 /**
  * Explicit authorization record governing high-impact, authenticated,
  * or non-fixture inspection runs.
@@ -127,6 +151,7 @@ export const ApprovalRecord = z
     revokedBy: z.string().min(1).optional(),
     revocationReason: z.string().min(1).optional(),
     reviewer: ReviewerDecision,
+    temporaryOwnerApproval: TemporaryOwnerApproval.optional(),
     notes: z.string().min(1).optional(),
   })
   .strict()
@@ -152,6 +177,43 @@ export const ApprovalRecord = z
           path: ["revocationReason"],
           message: "Revoked approval requires revocationReason",
         });
+      }
+    }
+    if (val.temporaryOwnerApproval) {
+      if (val.environment !== "staging") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["temporaryOwnerApproval"],
+          message: "Temporary owner approval is staging-only",
+        });
+      }
+      if (val.permissionBasis === "lab-fixture-policy") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["permissionBasis"],
+          message:
+            "Staging owner approval requires written authorization, a change ticket, or a signed SOW",
+        });
+      }
+      if (
+        Date.parse(val.temporaryOwnerApproval.expiresAt) >
+        Date.parse(val.expiresAt)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["temporaryOwnerApproval", "expiresAt"],
+          message:
+            "Temporary owner approval cannot outlive the approval record",
+        });
+      }
+      for (const mode of val.temporaryOwnerApproval.approvedModes) {
+        if (!val.allowedModes.includes(mode)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["temporaryOwnerApproval", "approvedModes"],
+            message: `Owner-approved mode '${mode}' is outside allowedModes`,
+          });
+        }
       }
     }
   });
