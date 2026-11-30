@@ -197,12 +197,22 @@ describe("T30 Step 1 & 4: approval records, snapshots, and secret boundaries", (
     expect(() =>
       ApprovalRecord.parse({ ...staging, environment: "production" }),
     ).toThrow();
+    const boundaryRecord = {
+      ...staging,
+      expiresAt: new Date(now + 61 * 24 * 60 * 60 * 1000).toISOString(),
+      temporaryOwnerApproval: {
+        ...staging.temporaryOwnerApproval!,
+        approvedAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + 60 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+    };
+    expect(() => ApprovalRecord.parse(boundaryRecord)).not.toThrow();
     expect(() =>
       ApprovalRecord.parse({
-        ...staging,
+        ...boundaryRecord,
         temporaryOwnerApproval: {
-          ...staging.temporaryOwnerApproval!,
-          expiresAt: new Date(now + 31 * 24 * 60 * 60 * 1000).toISOString(),
+          ...boundaryRecord.temporaryOwnerApproval,
+          expiresAt: new Date(now + 60 * 24 * 60 * 60 * 1000 + 1).toISOString(),
         },
       }),
     ).toThrow();

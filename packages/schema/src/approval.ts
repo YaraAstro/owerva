@@ -114,11 +114,11 @@ export const TemporaryOwnerApproval = z
   .strict()
   .superRefine((val, ctx) => {
     const duration = Date.parse(val.expiresAt) - Date.parse(val.approvedAt);
-    if (duration <= 0 || duration > 30 * 24 * 60 * 60 * 1000) {
+    if (duration <= 0 || duration > 60 * 24 * 60 * 60 * 1000) {
       ctx.addIssue({
         code: "custom",
         path: ["expiresAt"],
-        message: "Temporary owner approval must expire within 30 days",
+        message: "Temporary owner approval must expire within 60 days",
       });
     }
   });

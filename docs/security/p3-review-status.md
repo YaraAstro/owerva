@@ -13,7 +13,7 @@ Per the P3 security specification, high-impact features remain **disabled by def
 
 ## Temporary v1 Owner Approval
 
-For owner-controlled **staging only**, an `ApprovalRecord` may carry `temporaryOwnerApproval` while `reviewer.status` remains `pending`. It must name the owner, link to a written authorization, give a reason, list approved modes, explicitly approve external egress, and expire within 30 days and before the parent approval. The parent record must use `written-authorization`, `change-ticket`, or `signed-sow` as its permission basis. A rejected reviewer decision cannot be overridden.
+For owner-controlled **staging only**, an `ApprovalRecord` may carry `temporaryOwnerApproval` while `reviewer.status` remains `pending`. It must name the owner, link to a written authorization, give a reason, list approved modes, explicitly approve external egress, and expire within 60 days and before the parent approval. The parent record must use `written-authorization`, `change-ticket`, or `signed-sow` as its permission basis. A rejected reviewer decision cannot be overridden.
 
 Example fields within the record (use real owner and authorization references, never credentials):
 
@@ -29,7 +29,7 @@ Example fields within the record (use real owner and authorization references, n
     "ownerId": "project-owner",
     "writtenApprovalRef": "V1-STAGING-DECISION-001",
     "approvedAt": "2026-11-30T00:00:00.000Z",
-    "expiresAt": "2026-12-07T00:00:00.000Z",
+    "expiresAt": "2027-01-29T00:00:00.000Z",
     "approvedModes": ["passive", "authenticated-read"],
     "approvedEgress": true,
     "reason": "Verify v1 against owner-controlled staging"
