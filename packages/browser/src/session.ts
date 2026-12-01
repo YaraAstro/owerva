@@ -6,10 +6,13 @@ import path from 'node:path';
 import type { BrowserName, Viewport } from '@owerva/schema';
 import {
   defaultDnsResolver,
+  constrainedFetch,
   evaluateScopePolicy,
   validateResolvedAddress,
   type BudgetTracker,
   type DnsResolver,
+  type PinnedTransport,
+  type ScopePolicy as ScopedPolicy,
   type ScopePolicy,
 } from '@owerva/scope';
 import {
@@ -19,6 +22,7 @@ import {
   type Browser,
   type BrowserContext,
   type Page,
+  type Route,
 } from 'playwright';
 import {
   DEFAULT_CLOCK_SETTINGS,
@@ -83,6 +87,7 @@ export interface BrowserSessionScope {
   readonly policy: ScopePolicy | null | undefined;
   readonly budget: BudgetTracker;
   readonly resolver?: DnsResolver;
+  readonly transport?: PinnedTransport;
   readonly chromiumSandbox?: boolean;
   readonly browserLauncher?: BrowserLauncher;
 }
@@ -161,8 +166,66 @@ const DEFAULT_TIMEZONE_ID = DEFAULT_MATRIX_TIMEZONE;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_LOG_TEXT_LENGTH = 512;
 
-// eslint-disable-next-line no-control-regex
-const ANSI_AND_CONTROL_RE = /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><~]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+/** Fulfil non-fixture browser HTTP requests through the DNS-pinned transport. */
+export async function fulfillPinnedBrowserRoute(
+  route: Route,
+  policy: ScopedPolicy,
+  budget: BudgetTracker,
+  resolver: DnsResolver,
+  onBlock: (reason: string) => void,
+  transport?: PinnedTransport,
+): Promise<void> {
+  const request = route.request();
+  const method = request.method();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    onBlock(
+      `Browser request method '${method}' is unavailable in passive live scans`,
+    );
+    await route.abort('blockedbyclient').catch(() => {});
+    return;
+  }
+  const headers = { ...request.headers() };
+  for (const key of Object.keys(headers)) {
+    if (
+      /^(host|connection|proxy-|transfer-encoding|content-length)$/i.test(key)
+    ) {
+      delete headers[key];
+    }
+  }
+  const response = await constrainedFetch(request.url(), {
+    policy,
+    budget,
+    resolver,
+    ...(transport ? { transport } : {}),
+    method,
+    category: request.isNavigationRequest() ? 'navigation' : 'subresource',
+    followRedirects: false,
+    headers,
+  });
+  if (response.outcome !== 'completed') {
+    onBlock(response.reason);
+    await route.abort('blockedbyclient').catch(() => {});
+    return;
+  }
+  const responseHeaders: Record<string, string> = {};
+  for (const [key, value] of Object.entries(response.headers)) {
+    if (
+      value !== undefined &&
+      !/^(connection|transfer-encoding|content-length)$/i.test(key)
+    ) {
+      responseHeaders[key] = Array.isArray(value) ? value.join(', ') : value;
+    }
+  }
+  await route.fulfill({
+    status: response.status,
+    headers: responseHeaders,
+    body: response.body,
+  });
+}
+
+const ANSI_AND_CONTROL_RE =
+  // eslint-disable-next-line no-control-regex
+  /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><~]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
 export function sanitizeTelemetryText(input: string): string {
   const cleaned = input.replace(ANSI_AND_CONTROL_RE, '').trim();
@@ -180,7 +243,7 @@ function maskCookieAttributes(rawSetCookie: string): string {
       const [nameVal, ...attrs] = parts;
       const eqIdx = nameVal ? nameVal.indexOf('=') : -1;
       const name = eqIdx > 0 ? nameVal!.slice(0, eqIdx).trim() : 'cookie';
-      return [ `${name}=[MASKED]`, ...attrs ].join('; ');
+      return [`${name}=[MASKED]`, ...attrs].join('; ');
     })
     .join(', ');
 }
@@ -191,7 +254,11 @@ function sanitizeDocumentHeaders(
   const sanitized: Record<string, string> = {};
   for (const [key, value] of Object.entries(rawHeaders)) {
     const lower = key.toLowerCase();
-    if (lower === 'authorization' || lower === 'proxy-authorization' || lower === 'cookie') {
+    if (
+      lower === 'authorization' ||
+      lower === 'proxy-authorization' ||
+      lower === 'cookie'
+    ) {
       continue;
     }
     if (lower === 'set-cookie') {
@@ -281,7 +348,10 @@ export async function openApprovedPage(
     };
   }
 
-  const initialDecision = evaluateScopePolicy(scope.policy, normalizedTarget.url);
+  const initialDecision = evaluateScopePolicy(
+    scope.policy,
+    normalizedTarget.url,
+  );
   if (!initialDecision.allowed) {
     return {
       outcome: 'not-tested',
@@ -371,6 +441,12 @@ export async function openApprovedPage(
       serviceWorkers: 'block',
     });
 
+    if (scope.policy.mode !== 'fixture') {
+      await context.routeWebSocket('**/*', async (socket) => {
+        await socket.close({ code: 1008, reason: 'WebSockets disabled in passive live scans' });
+      });
+    }
+
     if (
       clockSettings.deterministic &&
       clockSettings.fixedTime !== undefined &&
@@ -410,6 +486,20 @@ export async function openApprovedPage(
         return;
       }
 
+      if (scope.policy!.mode !== 'fixture') {
+        await fulfillPinnedBrowserRoute(
+          route,
+          scope.policy!,
+          scope.budget,
+          resolver,
+          (reason) => {
+            scopeBlockedReason ??= reason;
+          },
+          scope.transport,
+        );
+        return;
+      }
+
       try {
         const resolved = await resolver(policyDecision.url.hostname);
         if (resolved.length === 0) {
@@ -418,7 +508,10 @@ export async function openApprovedPage(
           return;
         }
         for (const entry of resolved) {
-          const addrCheck = validateResolvedAddress(entry.address, scope.policy!);
+          const addrCheck = validateResolvedAddress(
+            entry.address,
+            scope.policy!,
+          );
           if (!addrCheck.allowed) {
             scopeBlockedReason ??= addrCheck.reason;
             requests.push({
@@ -524,8 +617,9 @@ export async function openApprovedPage(
       const headers = res.headers();
       const rawLength = headers['content-length'];
       const parsedBytes = rawLength ? Number.parseInt(rawLength, 10) : 0;
-      const bytes = Number.isFinite(parsedBytes) && parsedBytes > 0 ? parsedBytes : 0;
-      if (bytes > 0) {
+      const bytes =
+        Number.isFinite(parsedBytes) && parsedBytes > 0 ? parsedBytes : 0;
+      if (bytes > 0 && scope.policy?.mode === 'fixture') {
         scope.budget.recordBytes(bytes);
       }
       responses.push({
@@ -572,7 +666,11 @@ export async function openApprovedPage(
     if (navResponse !== null) {
       try {
         const bodyBuf = await navResponse.body();
-        if (bodyBuf.byteLength > 0 && responses.every((r) => r.bytes === 0)) {
+        if (
+          scope.policy.mode === 'fixture' &&
+          bodyBuf.byteLength > 0 &&
+          responses.every((r) => r.bytes === 0)
+        ) {
           const byteCheck = scope.budget.recordBytes(bodyBuf.byteLength);
           if (!byteCheck.allowed) {
             return {
@@ -590,7 +688,9 @@ export async function openApprovedPage(
 
     const title = await page.title();
     const documentHeaders = navResponse
-      ? sanitizeDocumentHeaders(await navResponse.allHeaders().catch(() => ({})))
+      ? sanitizeDocumentHeaders(
+          await navResponse.allHeaders().catch(() => ({})),
+        )
       : {};
 
     const layout = await page.evaluate(
@@ -703,7 +803,10 @@ export async function openApprovedPage(
       const elements = Array.from(document.querySelectorAll('a[href]'));
       return elements
         .map((el) => el.getAttribute('href'))
-        .filter((href): href is string => typeof href === 'string' && href.trim().length > 0);
+        .filter(
+          (href): href is string =>
+            typeof href === 'string' && href.trim().length > 0,
+        );
     });
 
     const runtimeMeasurements = await page.evaluate(
@@ -868,6 +971,7 @@ async function attachScopeRouteHandler(
   signal: AbortSignal | undefined,
   onScopeBlock: (reason: string) => void,
   onBudgetBlock: (reason: string) => void,
+  transport?: PinnedTransport,
 ): Promise<void> {
   await context.route('**/*', async (route) => {
     const req = route.request();
@@ -897,6 +1001,18 @@ async function attachScopeRouteHandler(
         blockedReason: policyDecision.reason,
       });
       await route.abort('blockedbyclient').catch(() => {});
+      return;
+    }
+
+    if (policy.mode !== 'fixture') {
+      await fulfillPinnedBrowserRoute(
+        route,
+        policy,
+        budget,
+        resolver,
+        onScopeBlock,
+        transport,
+      );
       return;
     }
 
@@ -1079,6 +1195,12 @@ export async function runApprovedBrowserSession<T>(
       serviceWorkers: 'block',
     });
 
+    if (scope.policy.mode !== 'fixture') {
+      await context.routeWebSocket('**/*', async (socket) => {
+        await socket.close({ code: 1008, reason: 'WebSockets disabled in passive live scans' });
+      });
+    }
+
     if (
       clockSettings.deterministic &&
       clockSettings.fixedTime !== undefined &&
@@ -1107,6 +1229,7 @@ export async function runApprovedBrowserSession<T>(
       (reason) => {
         budgetBlockedReason ??= reason;
       },
+      scope.transport,
     );
 
     const page = await context.newPage();

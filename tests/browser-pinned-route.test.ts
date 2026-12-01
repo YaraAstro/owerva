@@ -1,0 +1,97 @@
+import { describe, expect, it, vi } from "vitest";
+import { fulfillPinnedBrowserRoute } from "../packages/browser/dist/session.js";
+import { BudgetTracker } from "../packages/scope/dist/index.js";
+
+const policy = {
+  mode: "staging" as const,
+  allowedOrigins: ["https://example.com"],
+  allowLoopback: false,
+  allowNonFixtureModes: true,
+};
+
+function routeFor(url: string, method = "GET") {
+  const fulfill = vi.fn(async () => {});
+  const abort = vi.fn(async () => {});
+  return {
+    request: () => ({
+      url: () => url,
+      method: () => method,
+      headers: () => ({ host: "spoofed.example", accept: "text/html" }),
+      isNavigationRequest: () => true,
+    }),
+    fulfill,
+    abort,
+  };
+}
+
+function budget() {
+  return new BudgetTracker({
+    maxPages: 2,
+    maxDepth: 1,
+    maxRequests: 4,
+    maxDurationMs: 10_000,
+    maxBytes: 4096,
+  });
+}
+
+describe("non-fixture browser route containment", () => {
+  it("uses the validated pinned address and passes the response to the browser", async () => {
+    const route = routeFor("https://example.com/");
+    const transport = vi.fn(async () => ({
+      status: 200,
+      headers: { "content-type": "text/html" },
+      body: Buffer.from("<title>Ok</title>"),
+    }));
+    await fulfillPinnedBrowserRoute(
+      route as never,
+      policy,
+      budget(),
+      async () => [{ address: "93.184.215.14", family: 4 }],
+      vi.fn(),
+      transport,
+    );
+    expect(transport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pinnedAddress: "93.184.215.14",
+        method: "GET",
+        headers: { accept: "text/html" },
+      }),
+    );
+    expect(route.fulfill).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 200 }),
+    );
+    expect(route.abort).not.toHaveBeenCalled();
+  });
+
+  it("blocks a private DNS answer before transport", async () => {
+    const route = routeFor("https://example.com/");
+    const transport = vi.fn();
+    const blocked = vi.fn();
+    await fulfillPinnedBrowserRoute(
+      route as never,
+      policy,
+      budget(),
+      async () => [{ address: "127.0.0.1", family: 4 }],
+      blocked,
+      transport,
+    );
+    expect(transport).not.toHaveBeenCalled();
+    expect(route.abort).toHaveBeenCalled();
+    expect(blocked).toHaveBeenCalled();
+  });
+
+  it("blocks a mutating request before network access", async () => {
+    const route = routeFor("https://example.com/save", "POST");
+    const transport = vi.fn();
+    await fulfillPinnedBrowserRoute(
+      route as never,
+      policy,
+      budget(),
+      async () => [{ address: "93.184.215.14", family: 4 }],
+      vi.fn(),
+      transport,
+    );
+    expect(transport).not.toHaveBeenCalled();
+    expect(route.abort).toHaveBeenCalled();
+  });
+});

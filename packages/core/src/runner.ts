@@ -352,6 +352,7 @@ export async function runAudit(
             policy,
             budget,
             ...(resolver ? { resolver } : {}),
+            ...(transport ? { transport } : {}),
             ...(browserLauncher ? { browserLauncher } : {}),
           },
           pageSignal,
