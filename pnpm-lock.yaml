@@ -538,6 +538,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/scope
 
+  workers/egress-broker:
+    dependencies:
+      '@owerva/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
+      '@owerva/scope':
+        specifier: workspace:*
+        version: link:../../packages/scope
+
   workers/security:
     dependencies:
       '@owerva/adapter-zap':

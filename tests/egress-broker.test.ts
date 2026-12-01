@@ -1,0 +1,205 @@
+import { createHash, randomBytes } from "node:crypto";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadConfigFromString } from "../packages/config/dist/index.js";
+import { WorkerBroker } from "../packages/core/dist/index.js";
+import { ApprovalRecord } from "../packages/schema/dist/index.js";
+import { createEgressBroker } from "../workers/egress-broker/dist/index.js";
+import { createBrokerTransport } from "../workers/browser/dist/index.js";
+import type { Server } from "node:http";
+
+const servers: Server[] = [];
+afterEach(async () => {
+  await Promise.all(
+    servers
+      .splice(0)
+      .map(
+        (server) =>
+          new Promise<void>((resolve) => server.close(() => resolve())),
+      ),
+  );
+});
+
+function registration() {
+  const now = Date.now();
+  const origin = "https://staging.example.com";
+  const config = loadConfigFromString(
+    JSON.stringify({
+      version: 1,
+      profile: "quick",
+      target: { baseUrl: `${origin}/good` },
+      scope: { mode: "staging", allowedOrigins: [origin], maxRequests: 2 },
+    }),
+    { format: "json" },
+  ).config;
+  const approval = ApprovalRecord.parse({
+    approvalId: "egress-test",
+    project: "broker-test",
+    operator: "tester",
+    permissionReference: "AUTH-1",
+    permissionBasis: "written-authorization",
+    domainOwnershipOnly: false,
+    environment: "staging",
+    allowedOrigins: [origin],
+    allowedPaths: ["/good"],
+    allowedModes: ["passive"],
+    allowedMethods: ["GET"],
+    limits: {
+      maxRequestsPerSecond: 100,
+      maxRequests: 2,
+      maxDurationMs: 30000,
+      maxPages: 2,
+      maxBytes: 1024,
+    },
+    permittedTestAccountRefs: [],
+    issuedAt: new Date(now - 1000).toISOString(),
+    expiresAt: new Date(now + 60000).toISOString(),
+    revoked: false,
+    reviewer: {
+      reviewerId: "reviewer",
+      status: "approved",
+      reviewedAt: new Date(now - 1000).toISOString(),
+      writtenApprovalRef: "REV-1",
+      approvedModes: ["passive"],
+      approvedEgress: true,
+    },
+  });
+  const job = new WorkerBroker().prepareJob({
+    jobId: "job-egress-1",
+    runId: "run-egress-1",
+    workerType: "browser",
+    config,
+    approval,
+    requestedMode: "passive",
+    requiresExternalEgress: true,
+    ceilings: {
+      cpus: 1,
+      memoryMb: 512,
+      pidsLimit: 64,
+      timeoutMs: 30000,
+      scratchLimitMb: 64,
+    },
+  });
+  const token = randomBytes(32).toString("base64url");
+  return {
+    job,
+    tokenSha256: createHash("sha256").update(token).digest("hex"),
+    liveApproval: approval,
+    token,
+  };
+}
+
+async function start(
+  input: ReturnType<typeof registration>,
+  address = "93.184.215.14",
+  reply: { status: number; headers: Record<string, string>; body: Buffer } = {
+    status: 200,
+    headers: { "content-type": "text/html" },
+    body: Buffer.from("ok"),
+  },
+) {
+  let calls = 0;
+  const broker = createEgressBroker({
+    loadRegistration: async () => input,
+    resolver: async () => [{ address, family: 4 }],
+    transport: async () => {
+      calls += 1;
+      return reply;
+    },
+  });
+  servers.push(broker);
+  await new Promise<void>((resolve) => broker.listen(0, "127.0.0.1", resolve));
+  const bound = broker.address();
+  if (!bound || typeof bound === "string") throw new Error("No broker port");
+  return { url: `http://127.0.0.1:${bound.port}/v1/fetch`, calls: () => calls };
+}
+
+async function request(
+  url: string,
+  token: string,
+  target = "https://staging.example.com/good",
+) {
+  return fetch(url, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jobId: "job-egress-1",
+      url: target,
+      method: "GET",
+      headers: {},
+    }),
+  });
+}
+
+describe("T30 egress broker boundary", () => {
+  it("allows the registered job and denies another token, path, and request after budget exhaustion", async () => {
+    const record = registration();
+    const broker = await start(record);
+    expect((await request(broker.url, "wrong-token")).status).toBe(403);
+    expect(
+      (
+        await request(
+          broker.url,
+          record.token,
+          "https://staging.example.com/admin",
+        )
+      ).status,
+    ).toBe(403);
+    expect((await request(broker.url, record.token)).status).toBe(200);
+    expect((await request(broker.url, record.token)).status).toBe(200);
+    expect((await request(broker.url, record.token)).status).toBe(403);
+    expect(broker.calls()).toBe(2);
+  });
+
+  it("rejects a private resolved address before any socket is opened", async () => {
+    const record = registration();
+    const broker = await start(record, "169.254.169.254");
+    expect((await request(broker.url, record.token)).status).toBe(403);
+    expect(broker.calls()).toBe(0);
+  });
+
+  it("round trips through the browser transport and rejects an off-scope redirect", async () => {
+    const record = registration();
+    const broker = await start(record);
+    const transport = createBrokerTransport(
+      broker.url,
+      record.job.jobId,
+      record.token,
+    );
+    const response = await transport({
+      url: new URL("https://staging.example.com/good"),
+      method: "GET",
+      headers: {},
+      signal: new AbortController().signal,
+      maxResponseBytes: 1024,
+    });
+    expect(response.body.toString()).toBe("ok");
+    const redirectRecord = registration();
+    const redirectBroker = await start(redirectRecord, "93.184.215.14", {
+      status: 302,
+      headers: { location: "http://169.254.169.254/latest/meta-data" },
+      body: Buffer.alloc(0),
+    });
+    expect(
+      (await request(redirectBroker.url, redirectRecord.token)).status,
+    ).toBe(403);
+    expect(redirectBroker.calls()).toBe(1);
+  });
+
+  it("checks revocation from the broker-owned registration for every request", async () => {
+    const record = registration();
+    const broker = await start(record);
+    expect((await request(broker.url, record.token)).status).toBe(200);
+    record.liveApproval = ApprovalRecord.parse({
+      ...record.liveApproval,
+      revoked: true,
+      revokedAt: new Date().toISOString(),
+      revocationReason: "Stopped",
+      revokedBy: "owner",
+    });
+    expect((await request(broker.url, record.token)).status).toBe(403);
+    expect(broker.calls()).toBe(1);
+  });
+});

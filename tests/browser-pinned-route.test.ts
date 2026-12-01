@@ -94,4 +94,47 @@ describe("non-fixture browser route containment", () => {
     expect(transport).not.toHaveBeenCalled();
     expect(route.abort).toHaveBeenCalled();
   });
+
+  it("delegates live DNS to the broker while still enforcing worker scope and bytes", async () => {
+    const route = routeFor("https://example.com/");
+    const resolver = vi.fn(async () => {
+      throw new Error("Worker DNS unavailable");
+    });
+    const brokerFetch = vi.fn(async () => ({
+      status: 200,
+      headers: {},
+      body: Buffer.from("ok"),
+    }));
+    const tracker = budget();
+    await fulfillPinnedBrowserRoute(
+      route as never,
+      policy,
+      tracker,
+      resolver,
+      vi.fn(),
+      undefined,
+      brokerFetch,
+    );
+    expect(resolver).not.toHaveBeenCalled();
+    expect(brokerFetch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: new URL("https://example.com/"),
+        method: "GET",
+      }),
+    );
+    expect(tracker.snapshot()).toMatchObject({ requests: 1, bytes: 2 });
+    expect(route.fulfill).toHaveBeenCalled();
+    const offScope = routeFor("https://evil.example/");
+    await fulfillPinnedBrowserRoute(
+      offScope as never,
+      policy,
+      tracker,
+      resolver,
+      vi.fn(),
+      undefined,
+      brokerFetch,
+    );
+    expect(brokerFetch).toHaveBeenCalledTimes(1);
+    expect(offScope.abort).toHaveBeenCalled();
+  });
 });

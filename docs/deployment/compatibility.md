@@ -46,3 +46,32 @@ All probes below were executed directly against `podman-machine-default` using `
 2. **`netavark` `--internal` bridges:** Creating an isolated network via `podman network create --internal` blocks external routing at the `netavark` bridge without relying on Docker-only `iptables` assumptions.
 3. **`podman machine ssh` on Windows:** Host-side SSH key ACLs may block `podman machine ssh`; standard `podman` CLI commands over the Windows named pipe (`\\.\pipe\podman-machine-default`) work without SSH.
 4. **Hostile-code caveat:** Standard OCI containers share the Linux/WSL2 VM kernel (`6.18.58.1-microsoft-standard-WSL2`). If executing untrusted third-party build scripts or hostile code, use stronger isolation (gVisor `runsc`, Kata Containers, or Firecracker microVMs).
+
+## T30 Internal Network Lab (2026-12-01)
+
+The owner ran these checks on `podman-machine-default` using the locally loaded `docker.io/library/alpine:3.21` image:
+
+| Check | Observed result |
+| --- | --- |
+| `podman network inspect ow_t30_lab --format '{{.Internal}}'` | `true` |
+| Direct `wget -T 5 -O /dev/null http://1.1.1.1` from `ow_t30_lab` | `Network unreachable`, exit code `1` |
+| `podman network inspect ow_t30_lab --format '{{.DNSEnabled}}'` | `true` |
+| `ping -c 1 -W 3 ow_t30_peer` from a second container on `ow_t30_lab` | 1 packet received, 0% loss, exit code `0` |
+
+This verifies one temporary internal bridge's external block and peer reachability. It does not verify the deployment Compose topology, a real egress broker, or browser/scanner containment.
+
+## Docker Desktop T30 broker smoke (2026-12-01)
+
+After the Podman lab, Docker Desktop 29.9.3 built the broker and Playwright browser worker images from local `pnpm deploy --prod` bundles. The Compose file passed `docker compose config --quiet`. A passive staging job on the owner-provided `https://elandrofurntiture.netlify.app/` loaded a Chromium page through the broker with `worker.browser.navigation: passed`. Chromium used the version-pinned seccomp profile, a non-root user, and only the `SYS_CHROOT` capability needed to start its namespace sandbox.
+
+The deployed internal-network checks observed:
+
+| Check | Observed result |
+| --- | --- |
+| Direct `wget` to `1.1.1.1` from `docker_untrusted_exec_net` | `Network unreachable`, exit code `1` |
+| Wrong broker token | HTTP `403` |
+| Off-scope origin | HTTP `403` |
+| Metadata address `169.254.169.254` | HTTP `403` |
+| Broker stopped while browser worker ran | Navigation `not-tested` with `EAI_AGAIN broker`; worker exit code `1` |
+
+The browser and broker containers and their Compose networks were removed after the checks. The built images remain cached. These results cover one Docker Desktop deployment and a passive job; they do not prove Podman Compose portability, active scanner containment, or persistent evidence collection.
