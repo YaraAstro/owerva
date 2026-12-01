@@ -26,19 +26,19 @@ This document records **actually tested** Podman runtime capabilities, limitatio
 
 All probes below were executed directly against `podman-machine-default` using `docker.io/library/alpine:3.21`:
 
-| Feature / Flag                            | Tested Command / Option                                          | Observed Result                                                                                  | Status           |
-| ----------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------- |
-| Non-root user execution                   | `--user=65532:65532`                                             | `uid=65532(65532) gid=65532(65532)`                                                              | Verified         |
-| Capability drop                           | `--cap-drop=ALL`                                                 | `CapEff: 0000000000000000`                                                                       | Verified         |
-| No privilege escalation                   | `--security-opt=no-new-privileges:true`                          | Enforced by `crun` with zero capabilities                                                        | Verified         |
-| Read-only rootfs                          | `--read-only`                                                    | `touch /ro-fail` -> `Read-only file system`                                                      | Verified         |
-| Bounded non-exec `/tmp`                   | `--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=4m`                    | Executing `/tmp/t.sh` -> `Permission denied`; writing `8 MiB` -> `No space left on device`       | Verified         |
-| Network disabled (`source`)               | `--network=none`                                                 | `wget http://1.1.1.1` -> `Network unreachable`                                                   | Verified         |
-| Internal isolated bridge                  | `podman network create --internal ow_test_internal` (`netavark`) | `wget http://1.1.1.1` -> `Network unreachable`                                                   | Verified         |
-| PID ceiling (`cgroup v2`)                 | `--pids-limit=8`                                                 | Forking 10 children -> `sh: can't fork: Resource temporarily unavailable`                        | Verified         |
-| CPU & memory limits                       | `--cpus=0.5 --memory=32m --memory-swap=32m`                      | Accepted and enforced by `systemd` / `crun` `cgroup v2`                                          | Verified         |
-| Rootless daemon mode                      | `podman info` (`security.rootless`)                              | `security.rootless: true` with `uidmap`/`gidmap` (`1000`, `524288:1000000`)                        | Verified         |
-| Docker Compose (`compose.isolation.yaml`) | Static reference topology                                        | Not executed directly via `podman-compose` in this session; `podman run` flags verified directly | Reference only   |
+| Feature / Flag                            | Tested Command / Option                                          | Observed Result                                                                                  | Status         |
+| ----------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------- |
+| Non-root user execution                   | `--user=65532:65532`                                             | `uid=65532(65532) gid=65532(65532)`                                                              | Verified       |
+| Capability drop                           | `--cap-drop=ALL`                                                 | `CapEff: 0000000000000000`                                                                       | Verified       |
+| No privilege escalation                   | `--security-opt=no-new-privileges:true`                          | Enforced by `crun` with zero capabilities                                                        | Verified       |
+| Read-only rootfs                          | `--read-only`                                                    | `touch /ro-fail` -> `Read-only file system`                                                      | Verified       |
+| Bounded non-exec `/tmp`                   | `--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=4m`                    | Executing `/tmp/t.sh` -> `Permission denied`; writing `8 MiB` -> `No space left on device`       | Verified       |
+| Network disabled (`source`)               | `--network=none`                                                 | `wget http://1.1.1.1` -> `Network unreachable`                                                   | Verified       |
+| Internal isolated bridge                  | `podman network create --internal ow_test_internal` (`netavark`) | `wget http://1.1.1.1` -> `Network unreachable`                                                   | Verified       |
+| PID ceiling (`cgroup v2`)                 | `--pids-limit=8`                                                 | Forking 10 children -> `sh: can't fork: Resource temporarily unavailable`                        | Verified       |
+| CPU & memory limits                       | `--cpus=0.5 --memory=32m --memory-swap=32m`                      | Accepted and enforced by `systemd` / `crun` `cgroup v2`                                          | Verified       |
+| Rootless daemon mode                      | `podman info` (`security.rootless`)                              | `security.rootless: true` with `uidmap`/`gidmap` (`1000`, `524288:1000000`)                      | Verified       |
+| Docker Compose (`compose.isolation.yaml`) | Static reference topology                                        | Not executed directly via `podman-compose` in this session; `podman run` flags verified directly | Reference only |
 
 ## Podman vs Docker Differences Recorded
 
@@ -51,11 +51,11 @@ All probes below were executed directly against `podman-machine-default` using `
 
 The owner ran these checks on `podman-machine-default` using the locally loaded `docker.io/library/alpine:3.21` image:
 
-| Check | Observed result |
-| --- | --- |
-| `podman network inspect ow_t30_lab --format '{{.Internal}}'` | `true` |
-| Direct `wget -T 5 -O /dev/null http://1.1.1.1` from `ow_t30_lab` | `Network unreachable`, exit code `1` |
-| `podman network inspect ow_t30_lab --format '{{.DNSEnabled}}'` | `true` |
+| Check                                                                | Observed result                           |
+| -------------------------------------------------------------------- | ----------------------------------------- |
+| `podman network inspect ow_t30_lab --format '{{.Internal}}'`         | `true`                                    |
+| Direct `wget -T 5 -O /dev/null http://1.1.1.1` from `ow_t30_lab`     | `Network unreachable`, exit code `1`      |
+| `podman network inspect ow_t30_lab --format '{{.DNSEnabled}}'`       | `true`                                    |
 | `ping -c 1 -W 3 ow_t30_peer` from a second container on `ow_t30_lab` | 1 packet received, 0% loss, exit code `0` |
 
 This verifies one temporary internal bridge's external block and peer reachability. It does not verify the deployment Compose topology, a real egress broker, or browser/scanner containment.
@@ -66,18 +66,49 @@ After the Podman lab, Docker Desktop 29.9.3 built the broker and Playwright brow
 
 The deployed internal-network checks observed:
 
-| Check | Observed result |
-| --- | --- |
-| Direct `wget` to `1.1.1.1` from `docker_untrusted_exec_net` | `Network unreachable`, exit code `1` |
-| Wrong broker token | HTTP `403` |
-| Off-scope origin | HTTP `403` |
-| Metadata address `169.254.169.254` | HTTP `403` |
-| Broker stopped while browser worker ran | Navigation `not-tested` with `EAI_AGAIN broker`; worker exit code `1` |
+| Check                                                       | Observed result                                                       |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| Direct `wget` to `1.1.1.1` from `docker_untrusted_exec_net` | `Network unreachable`, exit code `1`                                  |
+| Wrong broker token                                          | HTTP `403`                                                            |
+| Off-scope origin                                            | HTTP `403`                                                            |
+| Metadata address `169.254.169.254`                          | HTTP `403`                                                            |
+| Broker stopped while browser worker ran                     | Navigation `not-tested` with `EAI_AGAIN broker`; worker exit code `1` |
 
 The browser and broker containers and their Compose networks were removed after the checks. The built images remain cached. These results cover one Docker Desktop deployment and a passive job; they do not prove Podman Compose portability, active scanner containment, or persistent evidence collection.
 
 ## Rootless Podman broker check (2026-12-01)
 
-`podman info --format '{{.Host.Security.Rootless}}'` returned `true`. With `OWERA_BROKER_JOB_DIR` set to the workspace for configuration validation only, `podman compose -f infrastructure/docker/compose.isolation.yaml config --quiet` passed. The broker image build reached the `node:22.20.0-bookworm-slim` base-image pull, then stopped because Docker Hub rejected the configured credentials (`unauthorized: incorrect username or password`). No Podman broker container or browser job ran in this check. The existing Docker Desktop passive staging smoke above is the only recorded live broker deployment result.
+`podman info --format '{{.Host.Security.Rootless}}'` returned `true`. `podman compose -f infrastructure/docker/compose.isolation.yaml config --quiet` passed with a configuration-only job directory. The first broker build failed because cached Docker Hub credentials were rejected. The owner then pulled `docker.io/library/node:22.20.0-bookworm-slim` with a temporary empty auth file; `podman image exists` returned `0`. Both the broker and `mcr.microsoft.com/playwright:v1.65.1-noble` browser worker images then built with `podman build --pull=never`.
 
-The broker now explicitly destroys HTTP `CONNECT` and WebSocket upgrade sockets. Its local regression test confirms neither request becomes a tunnel. That test is an application-layer check; Podman network-side containment still requires a deployed worker and broker probe after the base image is available.
+For the deployed probe, a one-hour passive staging registration was generated using `WorkerBroker.prepareJob` and `prepare-egress-registration.mjs`, with `reviewer.status: pending` and the documented v1 temporary owner decision. The broker ran non-root (`65532:65532`), read-only, with all capabilities dropped. It joined `ow_t30_broker_verify` (internal) and `ow_t30_egress_verify` (outward). The browser worker joined **only** the internal network, ran as `pwuser` with `SYS_CHROOT`, read-only root, `no-new-privileges`, CPU/memory/PID ceilings, and bounded tmpfs mounts. `podman inspect` showed both broker network attachments.
+
+Commands used for the network and image checks (the short-lived registration directory and probe script were removed afterward):
+
+```powershell
+podman network create --internal ow_t30_broker_verify
+podman network create ow_t30_egress_verify
+podman network inspect ow_t30_broker_verify --format '{{.Internal}} {{.DNSEnabled}}'
+podman build --pull=never -f infrastructure/docker/egress-broker.Containerfile -t owerva-egress-broker:local .
+podman build --pull=never -f infrastructure/docker/browser-worker.Containerfile -t owerva-browser-worker:local .
+podman network connect ow_t30_egress_verify ow_t30_broker
+podman inspect ow_t30_broker --format '{{json .NetworkSettings.Networks}}'
+```
+
+The broker was launched with `podman run -d --network ow_t30_broker_verify --read-only --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges:true` and a read-only registration bind mount. The browser job used `podman run --rm --network ow_t30_broker_verify --read-only --user pwuser --cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges:true --cpus 1 --memory 1024m --pids-limit 256`, bounded `/tmp` and `/scratch` tmpfs mounts, the same read-only registration mount, and the three `OWERA_EGRESS_BROKER`, `OWERA_BROKER_TOKEN_FILE`, and `OWERA_BROWSER_JOB_FILE` environment variables. The raw-network probe used the browser image with `--entrypoint node` on that same internal network; it did not use Playwright routing.
+
+| Probe from the internal network                                                                   | Observed result                                                        |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Approved `https://elandrofurntiture.netlify.app/` through broker                                  | Broker HTTP `200`, target HTTP `200`                                   |
+| Real Chromium passive navigation through broker                                                   | `worker.browser.navigation: passed`, worker exit `0`                   |
+| Wrong token, off-scope origin, loopback, and metadata through broker                              | HTTP `403` for each                                                    |
+| `CONNECT` method through broker                                                                   | HTTP `403`                                                             |
+| Raw WebSocket upgrade to broker, bypassing Playwright                                             | Socket closed without HTTP `101`                                       |
+| Direct TCP from browser image to public `1.1.1.1`, private `10.0.0.1`, metadata `169.254.169.254` | `ENETUNREACH` for each                                                 |
+| Direct UDP STUN-style attempt from browser image to `1.1.1.1:3478`                                | `ENETUNREACH`                                                          |
+| Browser navigation with broker stopped                                                            | `not-tested` (`ENOTFOUND` broker), worker exit `1`; no direct fallback |
+
+The raw TCP, UDP, and WebSocket probes were run with `node` as the browser image entrypoint, so they bypassed Playwright interception. The broker's local regression test also verifies raw HTTP `CONNECT` and WebSocket upgrade rejection.
+
+**Podman seccomp compatibility:** The repository's custom `infrastructure/docker/seccomp_profile.json` caused Node to abort at startup (`uv_thread_create` assertion) under this rootless Podman runtime, even without CPU/memory/PID ceilings. The same non-root image started with Podman's default seccomp profile, and the bounded Chromium job passed with that profile. `infrastructure/docker/compose.podman.yaml` now replaces the Docker-oriented profile with Podman's default while retaining `no-new-privileges`; `podman compose -f infrastructure/docker/compose.isolation.yaml -f infrastructure/docker/compose.podman.yaml config --quiet` passed, and the effective browser `security_opt` contained only `no-new-privileges:true`. This test used explicit `podman run` flags; it does not claim the combined Compose deployment has been run end to end.
+
+These results establish a working passive browser/broker path and tested network denial on this Podman machine. They do not establish active scanner containment, every browser side channel, DNS-rebinding behavior in a deployed network, or durable evidence retention. The one-job worker wrote its result envelope to stdout; its evidence artifact was temporary.
