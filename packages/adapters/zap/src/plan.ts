@@ -414,10 +414,7 @@ export function translateZapPlan(
   );
 
   const includeActiveScan =
-    requestedMode === "active-scan" &&
-    deeperScanningEnabled &&
-    approvalCheck.record.reviewer.status === "approved" &&
-    approvalCheck.record.reviewer.approvedModes.includes("active-scan");
+    requestedMode === "active-scan" && deeperScanningEnabled;
 
   const profile: ZapProfileName = includeActiveScan
     ? "active-approved"

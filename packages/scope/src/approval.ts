@@ -171,7 +171,8 @@ function deny(
 
 /**
  * Evaluates whether an ApprovalRecord or ApprovalSnapshot authorizes an action.
- * Fails closed on missing, tampered, revoked, expired, unreviewed, or out-of-scope records.
+ * Fails closed on missing, tampered, revoked, expired, or out-of-scope records.
+ * A short-lived staging owner decision may temporarily replace independent review.
  */
 export function evaluateApproval(
   request: ApprovalEvaluationRequest,
@@ -231,6 +232,13 @@ export function evaluateApproval(
     return deny(
       "REVOKED",
       `Approval '${effectiveRecord.approvalId}' was revoked: ${effectiveRecord.revocationReason ?? "no reason recorded"}`,
+    );
+  }
+
+  if (effectiveRecord.reviewer.status === "rejected") {
+    return deny(
+      "REVIEWER_APPROVAL_REQUIRED",
+      `Approval '${effectiveRecord.approvalId}' was rejected by senior reviewer`,
     );
   }
 
@@ -336,24 +344,32 @@ export function evaluateApproval(
   }
 
   if (isHighImpact || requiresExternalEgress) {
-    if (effectiveRecord.reviewer.status !== "approved") {
+    const reviewerModeApproved =
+      effectiveRecord.reviewer.status === "approved" &&
+      effectiveRecord.reviewer.approvedModes.includes(request.requestedMode);
+    const ownerDecision = effectiveRecord.temporaryOwnerApproval;
+    const ownerModeApproved =
+      request.environment === "staging" &&
+      ownerDecision !== undefined &&
+      nowMs >= Date.parse(ownerDecision.approvedAt) &&
+      nowMs < Date.parse(ownerDecision.expiresAt) &&
+      ownerDecision.approvedModes.includes(request.requestedMode);
+    if (!reviewerModeApproved && !ownerModeApproved) {
       return deny(
         "REVIEWER_APPROVAL_REQUIRED",
-        `Independent senior reviewer approval required (current status: '${effectiveRecord.reviewer.status}')`,
+        `Independent review or unexpired v1 staging owner approval is required for mode '${request.requestedMode}'`,
       );
     }
     if (
-      !effectiveRecord.reviewer.approvedModes.includes(request.requestedMode)
+      requiresExternalEgress &&
+      !(
+        (reviewerModeApproved && effectiveRecord.reviewer.approvedEgress) ||
+        (ownerModeApproved && ownerDecision.approvedEgress)
+      )
     ) {
       return deny(
-        "REVIEWER_APPROVAL_REQUIRED",
-        `Reviewer has not approved mode '${request.requestedMode}'`,
-      );
-    }
-    if (requiresExternalEgress && !effectiveRecord.reviewer.approvedEgress) {
-      return deny(
         "EGRESS_APPROVAL_REQUIRED",
-        "Written reviewer approval for external egress is required for non-fixture targets",
+        "Written approval for external egress is required for non-fixture targets",
       );
     }
   }

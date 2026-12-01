@@ -278,6 +278,39 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
       expect(approvedActive.profile).toBe("active-approved");
     }
 
+    const now = Date.now();
+    const ownerApprovedActive = translateZapPlan({
+      config: standardStagingConfig,
+      approval: makeApproval({
+        environment: "staging",
+        permissionBasis: "written-authorization",
+        allowedOrigins: ["https://staging.example.com"],
+        allowedModes: ["active-scan"],
+        reviewer: {
+          reviewerId: "pending-independent-review",
+          status: "pending",
+          approvedModes: [],
+          approvedEgress: false,
+        },
+        temporaryOwnerApproval: {
+          ownerId: "project-owner",
+          writtenApprovalRef: "V1-STAGING-DECISION-001",
+          approvedAt: new Date(now - 1_000).toISOString(),
+          expiresAt: new Date(now + 600_000).toISOString(),
+          approvedModes: ["active-scan"],
+          approvedEgress: true,
+          reason: "Bounded v1 staging verification",
+        },
+      }),
+      requestedMode: "active-scan",
+      deeperScanningEnabled: true,
+      reportDir: "/zap/wrk",
+    });
+    expect(ownerApprovedActive).toMatchObject({
+      allowed: true,
+      activeScanIncluded: true,
+    });
+
     // Fixed executable identity & hardened OCI argument arrays
     expect(() => resolveScannerExecutable("podman", "/bin/sh")).toThrow();
     expect(() => resolveScannerExecutable("zap-local", "bash")).toThrow();

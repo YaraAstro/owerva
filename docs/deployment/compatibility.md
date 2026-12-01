@@ -20,7 +20,7 @@ This document records **actually tested** Podman runtime capabilities, limitatio
   - `store.graphRoot: /home/user/.local/share/containers/storage`
   - `host.idMappings`: `uidmap` and `gidmap` active (`container_id 0 -> host_id 1000`, `1 -> 524288` size `1000000`)
   - `ociRuntime`: `crun 1.31` (`/run/user/1000/crun`), `cgroupVersion: v2`, `networkBackend: netavark 2.1.0`, `rootlessNetworkCmd: pasta`
-- Note: Deeper/active scanning (`deeperScanningEnabled`) remains disabled by default until independent senior security review is completed (`docs/security/p3-review-status.md`).
+- Note: Deeper/active scanning (`deeperScanningEnabled`) remains disabled by default. The temporary v1 staging owner approval is documented in `docs/security/p3-review-status.md`; worker containment remains a separate prerequisite.
 
 ## Observed Isolation & Policy Test Results
 

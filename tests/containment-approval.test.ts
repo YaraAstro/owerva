@@ -130,6 +130,94 @@ function makeFixtureAuditConfig(
 }
 
 describe("T30 Step 1 & 4: approval records, snapshots, and secret boundaries", () => {
+  it("allows a bounded v1 owner decision for staging without misrepresenting reviewer sign-off", () => {
+    const now = Date.now();
+    const staging = makeApproval({
+      environment: "staging",
+      permissionBasis: "written-authorization",
+      allowedOrigins: ["https://staging.example.com"],
+      allowedModes: ["passive", "active-scan"],
+      reviewer: {
+        reviewerId: "pending-independent-review",
+        status: "pending",
+        approvedModes: [],
+        approvedEgress: false,
+      },
+      temporaryOwnerApproval: {
+        ownerId: "project-owner",
+        writtenApprovalRef: "V1-STAGING-DECISION-001",
+        approvedAt: new Date(now - 60_000).toISOString(),
+        expiresAt: new Date(now + 600_000).toISOString(),
+        approvedModes: ["passive", "active-scan"],
+        approvedEgress: true,
+        reason: "Verify v1 behavior against owner-controlled staging",
+      },
+    });
+    const request = {
+      approval: staging,
+      targetUrl: "https://staging.example.com/good",
+      environment: "staging" as const,
+      requestedMode: "passive" as const,
+    };
+    expect(evaluateApproval(request).allowed).toBe(true);
+    expect(
+      evaluateApproval({
+        ...request,
+        requestedMode: "active-scan",
+        deeperScanningEnabled: true,
+      }).allowed,
+    ).toBe(true);
+    expect(
+      evaluateApproval({ ...request, requestedMode: "active-scan" }),
+    ).toMatchObject({ allowed: false, code: "DEEPER_SCANNING_DISABLED" });
+    expect(
+      evaluateApproval({ ...request, now: new Date(now + 601_000) }),
+    ).toMatchObject({ allowed: false, code: "REVIEWER_APPROVAL_REQUIRED" });
+    expect(
+      evaluateApproval({
+        ...request,
+        approval: {
+          ...staging,
+          temporaryOwnerApproval: {
+            ...staging.temporaryOwnerApproval!,
+            approvedEgress: false,
+          },
+        },
+      }),
+    ).toMatchObject({ allowed: false, code: "EGRESS_APPROVAL_REQUIRED" });
+    expect(
+      evaluateApproval({
+        ...request,
+        approval: {
+          ...staging,
+          reviewer: { ...staging.reviewer, status: "rejected" },
+        },
+      }),
+    ).toMatchObject({ allowed: false, code: "REVIEWER_APPROVAL_REQUIRED" });
+    expect(() =>
+      ApprovalRecord.parse({ ...staging, environment: "production" }),
+    ).toThrow();
+    const boundaryRecord = {
+      ...staging,
+      expiresAt: new Date(now + 61 * 24 * 60 * 60 * 1000).toISOString(),
+      temporaryOwnerApproval: {
+        ...staging.temporaryOwnerApproval!,
+        approvedAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + 60 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+    };
+    expect(() => ApprovalRecord.parse(boundaryRecord)).not.toThrow();
+    expect(() =>
+      ApprovalRecord.parse({
+        ...boundaryRecord,
+        temporaryOwnerApproval: {
+          ...boundaryRecord.temporaryOwnerApproval,
+          expiresAt: new Date(now + 60 * 24 * 60 * 60 * 1000 + 1).toISOString(),
+        },
+      }),
+    ).toThrow();
+  });
+
   it("rejects domain-ownership-only, expired, revoked, unreviewed, and tampered approvals", () => {
     // Domain ownership alone is rejected at schema boundary
     expect(() => makeApproval({ domainOwnershipOnly: true })).toThrow();

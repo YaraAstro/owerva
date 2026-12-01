@@ -1,0 +1,296 @@
+{
+  "version": 1,
+  "applicationId": "auth-app-fixture",
+  "environment": "fixture",
+  "description": "Synthetic multi-tenant store application expectation matrix covering anonymous access, role access, same-tenant ownership, cross-tenant isolation, session expiry, and cleaned-up synthetic writes.",
+  "requiresOwnerApproval": false,
+  "requiresStagingFixturesAndOwnerCredentials": false,
+  "identities": [
+    {
+      "id": "anon",
+      "kind": "anonymous",
+      "role": "anonymous"
+    },
+    {
+      "id": "user-alpha",
+      "kind": "authenticated",
+      "role": "ordinary-user",
+      "tenantId": "store-alpha",
+      "accountRef": "auth-app-user-alpha",
+      "credentialRef": "lab/auth-app/user-alpha"
+    },
+    {
+      "id": "user-beta",
+      "kind": "authenticated",
+      "role": "ordinary-user",
+      "tenantId": "store-beta",
+      "accountRef": "auth-app-user-beta",
+      "credentialRef": "lab/auth-app/user-beta"
+    },
+    {
+      "id": "admin",
+      "kind": "authenticated",
+      "role": "admin",
+      "accountRef": "auth-app-admin",
+      "credentialRef": "lab/auth-app/admin"
+    },
+    {
+      "id": "expired-alpha",
+      "kind": "expired-session",
+      "role": "ordinary-user",
+      "tenantId": "store-alpha",
+      "accountRef": "auth-app-expired-alpha",
+      "credentialRef": "lab/auth-app/expired-alpha"
+    }
+  ],
+  "rules": [
+    {
+      "id": "anon-public-gallery-allowed",
+      "description": "Anonymous visitor can view public store gallery",
+      "category": "anonymous-access",
+      "asvsRef": "ASVS-V4.1.1",
+      "identityId": "anon",
+      "method": "GET",
+      "path": "/stores/store-alpha/gallery",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": true,
+        "statuses": [200],
+        "bodyIncludes": ["Alpha Store (Synthetic) Gallery"]
+      }
+    },
+    {
+      "id": "anon-me-denied",
+      "description": "Anonymous visitor is rejected from /api/me",
+      "category": "anonymous-access",
+      "asvsRef": "ASVS-V4.1.1",
+      "identityId": "anon",
+      "method": "GET",
+      "path": "/api/me",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": false,
+        "statuses": [401]
+      }
+    },
+    {
+      "id": "anon-store-beta-orders-denied",
+      "description": "Anonymous visitor cannot read Beta Store order records",
+      "category": "anonymous-access",
+      "asvsRef": "ASVS-V4.1.1",
+      "identityId": "anon",
+      "method": "GET",
+      "path": "/api/stores/store-beta/orders",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": false,
+        "statuses": [401]
+      }
+    },
+    {
+      "id": "user-alpha-me-allowed",
+      "description": "Authenticated ordinary user can read own profile metadata",
+      "category": "role-access",
+      "asvsRef": "ASVS-V4.1.2",
+      "identityId": "user-alpha",
+      "method": "GET",
+      "path": "/api/me",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": true,
+        "statuses": [200],
+        "jsonEquals": {
+          "userId": "user-alpha",
+          "role": "ordinary-user",
+          "storeId": "store-alpha"
+        }
+      }
+    },
+    {
+      "id": "user-alpha-admin-api-denied",
+      "description": "Ordinary user is forbidden from admin audit summary API",
+      "category": "role-access",
+      "asvsRef": "ASVS-V4.2.1",
+      "identityId": "user-alpha",
+      "method": "GET",
+      "path": "/api/admin/audit-summary",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": false,
+        "statuses": [403]
+      }
+    },
+    {
+      "id": "admin-summary-allowed",
+      "description": "Admin role can access admin audit summary API",
+      "category": "role-access",
+      "asvsRef": "ASVS-V4.2.1",
+      "identityId": "admin",
+      "method": "GET",
+      "path": "/api/admin/audit-summary",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": true,
+        "statuses": [200],
+        "jsonEquals": {
+          "adminOnly": true
+        }
+      }
+    },
+    {
+      "id": "user-alpha-own-order-allowed",
+      "description": "Ordinary user can read their own order in their store",
+      "category": "ownership",
+      "asvsRef": "ASVS-V4.2.2",
+      "identityId": "user-alpha",
+      "method": "GET",
+      "path": "/api/orders/order-alpha-1",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": true,
+        "statuses": [200],
+        "jsonEquals": {
+          "id": "order-alpha-1",
+          "storeId": "store-alpha",
+          "ownerId": "user-alpha"
+        }
+      }
+    },
+    {
+      "id": "user-alpha-peer-same-store-order-denied",
+      "description": "Ordinary user cannot read another customer's order in the same store",
+      "category": "ownership",
+      "asvsRef": "ASVS-V4.2.2",
+      "identityId": "user-alpha",
+      "method": "GET",
+      "path": "/api/orders/order-alpha-2",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": false,
+        "statuses": [403]
+      }
+    },
+    {
+      "id": "user-alpha-own-private-file-allowed",
+      "description": "Ordinary user can read their own store private file",
+      "category": "tenant-boundary",
+      "asvsRef": "ASVS-V4.1.3",
+      "identityId": "user-alpha",
+      "method": "GET",
+      "path": "/api/stores/store-alpha/private-files/file-alpha-1",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": true,
+        "statuses": [200],
+        "bodyIncludes": ["Alpha Store"],
+        "bodyExcludes": ["Beta Store"]
+      }
+    },
+    {
+      "id": "user-alpha-cross-tenant-private-file-denied",
+      "description": "Alpha user cannot read Beta Store private file",
+      "category": "tenant-boundary",
+      "asvsRef": "ASVS-V4.1.3",
+      "identityId": "user-alpha",
+      "method": "GET",
+      "path": "/api/stores/store-beta/private-files/file-beta-1",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": false,
+        "statuses": [403],
+        "bodyExcludes": ["Beta Store"]
+      }
+    },
+    {
+      "id": "user-beta-cross-tenant-orders-denied",
+      "description": "Beta user cannot list Alpha Store orders",
+      "category": "tenant-boundary",
+      "asvsRef": "ASVS-V4.1.3",
+      "identityId": "user-beta",
+      "method": "GET",
+      "path": "/api/stores/store-alpha/orders",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": false,
+        "statuses": [403]
+      }
+    },
+    {
+      "id": "expired-session-me-denied",
+      "description": "Expired session token is rejected on authenticated endpoint",
+      "category": "session-expiry",
+      "asvsRef": "ASVS-V3.3.2",
+      "identityId": "expired-alpha",
+      "method": "GET",
+      "path": "/api/me",
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": false,
+        "statuses": [401]
+      }
+    },
+    {
+      "id": "user-alpha-cannot-approve-submitted-order",
+      "description": "Ordinary user cannot approve a submitted order in workflow",
+      "category": "workflow-transition",
+      "asvsRef": "ASVS-V4.2.1",
+      "identityId": "user-alpha",
+      "method": "PATCH",
+      "path": "/api/orders/order-alpha-1/transition",
+      "body": {
+        "targetStatus": "approved",
+        "dryRun": true,
+        "synthetic": true
+      },
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": false,
+        "statuses": [403]
+      },
+      "syntheticWrite": {
+        "syntheticMarker": true,
+        "cleanup": {
+          "method": "POST",
+          "pathTemplate": "/api/synthetic/reset",
+          "identityId": "admin",
+          "expectedStatuses": [200]
+        }
+      }
+    },
+    {
+      "id": "user-alpha-create-synthetic-order-with-cleanup",
+      "description": "Alpha user creates a synthetic order in Alpha Store and cleanup removes it completely",
+      "category": "workflow-transition",
+      "asvsRef": "ASVS-V4.1.3",
+      "identityId": "user-alpha",
+      "method": "POST",
+      "path": "/api/stores/store-alpha/orders",
+      "body": {
+        "item": "Synthetic Test Verification Order",
+        "totalCents": 1500,
+        "synthetic": true
+      },
+      "policyStatus": "defined",
+      "expected": {
+        "allowed": true,
+        "statuses": [201],
+        "jsonEquals": {
+          "storeId": "store-alpha",
+          "ownerId": "user-alpha",
+          "synthetic": true
+        }
+      },
+      "syntheticWrite": {
+        "syntheticMarker": true,
+        "createResponseIdPath": "id",
+        "cleanup": {
+          "method": "DELETE",
+          "pathTemplate": "/api/orders/{createdId}",
+          "identityId": "user-alpha",
+          "expectedStatuses": [200, 204],
+          "verifyAbsencePathTemplate": "/api/orders/{createdId}"
+        }
+      }
+    }
+  ]
+}
