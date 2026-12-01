@@ -175,6 +175,67 @@ const DEFAULT_LOCALE = DEFAULT_MATRIX_LOCALE;
 const DEFAULT_TIMEZONE_ID = DEFAULT_MATRIX_TIMEZONE;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_LOG_TEXT_LENGTH = 512;
+const BROKER_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+export async function resolveBrokerNavigation(
+  startUrl: string,
+  policy: ScopePolicy,
+  budget: BudgetTracker,
+  brokerFetch: BrokerFetch,
+): Promise<
+  | { outcome: "completed"; url: string }
+  | { outcome: "not-tested" | "scanner-error"; reason: string }
+> {
+  let current = startUrl;
+  for (let hop = 0; hop <= 5; hop += 1) {
+    const decision = evaluateScopePolicy(policy, current);
+    if (!decision.allowed)
+      return { outcome: "not-tested", reason: decision.reason };
+    const reservation = budget.reserveRequest(
+      hop === 0 ? "navigation" : "redirect",
+    );
+    if (!reservation.allowed)
+      return { outcome: reservation.outcome, reason: reservation.reason };
+    let response: TransportResponse;
+    try {
+      response = await brokerFetch({
+        url: decision.url,
+        method: "GET",
+        headers: {},
+        signal: budget.signal,
+        maxResponseBytes: budget.remainingBytes,
+      });
+    } catch (error) {
+      return {
+        outcome: "not-tested",
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+    const bytes = budget.recordBytes(response.body.length);
+    if (!bytes.allowed) return { outcome: bytes.outcome, reason: bytes.reason };
+    if (!BROKER_REDIRECT_STATUSES.has(response.status))
+      return { outcome: "completed", url: decision.normalized };
+    const rawLocation = response.headers.location;
+    const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
+    if (!location)
+      return {
+        outcome: "not-tested",
+        reason: `Redirect ${response.status} omitted Location`,
+      };
+    try {
+      current = new URL(location, decision.url).toString();
+    } catch {
+      return {
+        outcome: "not-tested",
+        reason: `Malformed redirect Location '${location}'`,
+      };
+    }
+  }
+  return {
+    outcome: "not-tested",
+    reason: "Maximum broker navigation redirects (5) exceeded",
+  };
+}
 
 /** Fulfil non-fixture browser HTTP requests through the DNS-pinned transport. */
 export async function fulfillPinnedBrowserRoute(
@@ -436,6 +497,18 @@ export async function openApprovedPage(
     }
   }
 
+  let navigationUrl = initialDecision.normalized;
+  if (scope.brokerFetch) {
+    const resolved = await resolveBrokerNavigation(
+      navigationUrl,
+      scope.policy,
+      scope.budget,
+      scope.brokerFetch,
+    );
+    if (resolved.outcome !== "completed") return resolved;
+    navigationUrl = resolved.url;
+  }
+
   const budgetSnapshot = scope.budget.snapshot();
   const remainingMs = Math.max(
     1,
@@ -685,7 +758,7 @@ export async function openApprovedPage(
       });
     });
 
-    const navResponse = await page.goto(initialDecision.normalized, {
+    const navResponse = await page.goto(navigationUrl, {
       waitUntil: "domcontentloaded",
       timeout: timeoutMs,
     });

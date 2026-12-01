@@ -199,6 +199,48 @@ program
   );
 
 program
+  .command("scan-live")
+  .description("Run a bounded passive staging audit in isolated Podman workers")
+  .requiredOption("--config <file>", "Validated staging audit config")
+  .requiredOption("--approval <file>", "Current written ApprovalRecord JSON")
+  .option(
+    "-f, --format <format>",
+    "Output format (json, text, or html)",
+    "json",
+  )
+  .action(
+    async (opts: { config: string; approval: string; format: string }) => {
+      try {
+        const format = parseFormat(opts.format);
+        const { runLiveScan } = await import("./live.js");
+        const output = await runLiveScan(opts.config, opts.approval);
+        process.stdout.write(
+          `${formatAuditReport(
+            {
+              run: output.run,
+              result: output.result,
+              exitCode: output.exitCode,
+              artifactDir: output.artifactDir,
+              notice:
+                "Bounded passive staging scan; unsupported checks report not-tested coverage.",
+            },
+            format,
+          )}\n`,
+        );
+        process.exitCode = output.exitCode;
+      } catch (err) {
+        process.stderr.write(
+          `Error: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+        process.exitCode =
+          err instanceof ConfigValidationError
+            ? EXIT_CODES.INVALID_CONFIG
+            : EXIT_CODES.INFRA_OR_INCOMPLETE;
+      }
+    },
+  );
+
+program
   .command("doctor")
   .description("Check local Node.js environment and CLI readiness")
   .action(() => {

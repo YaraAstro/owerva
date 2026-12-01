@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { openApprovedPage, type BrowserLauncher } from "@owerva/browser";
+import { openApprovedPage, type BrowserLauncher, type BrokerFetch } from "@owerva/browser";
 import { saveConfigSnapshot, type ResolvedConfig } from "@owerva/config";
 import { EvidenceStore } from "@owerva/evidence";
 import {
@@ -65,6 +65,7 @@ export interface RunAuditOptions {
   readonly secretProvider?: SecretProvider;
   readonly resolver?: DnsResolver;
   readonly transport?: PinnedTransport;
+  readonly brokerFetch?: BrokerFetch;
   readonly browserLauncher?: BrowserLauncher;
   readonly onEvent?: (event: RunEvent) => void;
 }
@@ -110,6 +111,7 @@ export async function runAudit(
     scopePolicyOptions,
     resolver,
     transport,
+    brokerFetch,
     browserLauncher,
     onEvent,
   } = options;
@@ -353,6 +355,7 @@ export async function runAudit(
             budget,
             ...(resolver ? { resolver } : {}),
             ...(transport ? { transport } : {}),
+            ...(brokerFetch ? { brokerFetch } : {}),
             ...(browserLauncher ? { browserLauncher } : {}),
           },
           pageSignal,

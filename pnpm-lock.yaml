@@ -230,6 +230,9 @@ importers:
       '@owerva/schema':
         specifier: workspace:*
         version: link:../../packages/schema
+      '@owerva/scope':
+        specifier: workspace:*
+        version: link:../../packages/scope
       commander:
         specifier: 15.1.0
         version: 15.1.0
@@ -528,6 +531,9 @@ importers:
       '@owerva/browser':
         specifier: workspace:*
         version: link:../../packages/browser
+      '@owerva/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@owerva/core':
         specifier: workspace:*
         version: link:../../packages/core

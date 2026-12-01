@@ -112,11 +112,11 @@ export async function createAuditPlan(input: {
     if (!registeredIds.has(requestedAuditor)) {
       unimplementedCoverage.push({
         targetId: targetUrl,
-        ruleId: `${requestedAuditor}.unimplemented`,
+        ruleId: `${requestedAuditor}.not-enabled`,
         environment: defaultEnv,
         planned: false,
         outcome: 'not-tested',
-        reason: `Auditor '${requestedAuditor}' is not implemented yet`,
+        reason: `Auditor '${requestedAuditor}' was not enabled in this run`,
       });
     }
   }
