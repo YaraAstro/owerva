@@ -5,7 +5,7 @@ import {
   type PinnedTransport,
   type ScopePolicy,
 } from "@owerva/scope";
-import { discoverSite } from "@owerva/crawler";
+import { DEFAULT_MAX_SITEMAP_BYTES, discoverSite } from "@owerva/crawler";
 
 /** A single, unauthenticated HEAD request. No browser or active scanner runs. */
 export async function inspectHostedSite(
@@ -76,6 +76,7 @@ export async function crawlHostedSite(
   target: string,
   options: {
     maxPages?: number;
+    includeSitemap?: boolean;
     resolver?: DnsResolver;
     transport?: PinnedTransport;
   } = {},
@@ -113,6 +114,29 @@ export async function crawlHostedSite(
       policy,
       budget,
       maxDepth: 1,
+      includeSitemap: options.includeSitemap ?? false,
+      fetchSitemap: async (sitemapUrl) => {
+        const response = await constrainedFetch(sitemapUrl, {
+          policy,
+          budget,
+          method: "GET",
+          maxRedirects: 2,
+          headers: { Accept: "application/xml, text/xml" },
+          ...(options.resolver ? { resolver: options.resolver } : {}),
+          ...(options.transport ? { transport: options.transport } : {}),
+        });
+        if (response.outcome !== "completed") {
+          throw new Error(`Sitemap fetch failed: ${response.reason}`);
+        }
+        if (response.status === 404) return null;
+        if (response.status !== 200) {
+          throw new Error(`Sitemap returned HTTP ${response.status}`);
+        }
+        if (response.body.length > DEFAULT_MAX_SITEMAP_BYTES) {
+          throw new Error("Sitemap exceeds maximum size");
+        }
+        return response.body.toString("utf8");
+      },
       fetchPage: async (pageUrl) => {
         const response = await constrainedFetch(pageUrl, {
           policy,

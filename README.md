@@ -69,6 +69,7 @@ node apps/cli/dist/index.js scan-hosted https://your-site.vercel.app/ --authoriz
 ```
 
 This uses the DNS-pinned HTTP transport and does not execute JavaScript, render pages, run the full auditor set, or perform active security tests.
+Add `--sitemap` to fetch the same-origin `/sitemap.xml` after HTML links, within the same request, page, time, and byte budgets. Sitemap entries outside the approved origin are excluded.
 
 Other CLI subcommands:
 

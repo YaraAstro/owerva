@@ -154,30 +154,49 @@ program
     "Confirm you are authorized to inspect this site",
   )
   .option("--crawl", "Crawl up to five same-origin static HTML pages")
+  .option(
+    "--sitemap",
+    "Include same-origin /sitemap.xml after HTML links (requires --crawl)",
+  )
   .option("--max-pages <count>", "Crawl page limit (1–10; requires --crawl)")
-  .action(async (url: string, opts: { crawl?: boolean; maxPages?: string }) => {
-    try {
-      const { crawlHostedSite, inspectHostedSite } =
-        await import("@owerva/core");
-      if (opts.maxPages !== undefined && !opts.crawl) {
-        throw new Error("--max-pages requires --crawl");
+  .action(
+    async (
+      url: string,
+      opts: { crawl?: boolean; sitemap?: boolean; maxPages?: string },
+    ) => {
+      try {
+        const { crawlHostedSite, inspectHostedSite } =
+          await import("@owerva/core");
+        if (opts.maxPages !== undefined && !opts.crawl) {
+          throw new Error("--max-pages requires --crawl");
+        }
+        if (opts.sitemap && !opts.crawl) {
+          throw new Error("--sitemap requires --crawl");
+        }
+        const maxPages =
+          opts.maxPages === undefined ? undefined : Number(opts.maxPages);
+        const result = opts.crawl
+          ? await crawlHostedSite(url, {
+              ...(maxPages === undefined ? {} : { maxPages }),
+              includeSitemap: opts.sitemap ?? false,
+            })
+          : await inspectHostedSite(url);
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        if (
+          opts.crawl &&
+          "ledger" in result &&
+          result.ledger.counts.error > 0
+        ) {
+          process.exitCode = EXIT_CODES.INFRA_OR_INCOMPLETE;
+        }
+      } catch (err) {
+        process.stderr.write(
+          `Error: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+        process.exitCode = EXIT_CODES.INVALID_CONFIG;
       }
-      const maxPages =
-        opts.maxPages === undefined ? undefined : Number(opts.maxPages);
-      const result = opts.crawl
-        ? await crawlHostedSite(url, maxPages === undefined ? {} : { maxPages })
-        : await inspectHostedSite(url);
-      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-      if (opts.crawl && "ledger" in result && result.ledger.counts.error > 0) {
-        process.exitCode = EXIT_CODES.INFRA_OR_INCOMPLETE;
-      }
-    } catch (err) {
-      process.stderr.write(
-        `Error: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
-      process.exitCode = EXIT_CODES.INVALID_CONFIG;
-    }
-  });
+    },
+  );
 
 program
   .command("doctor")

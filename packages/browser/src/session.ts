@@ -368,6 +368,7 @@ export async function openApprovedPage(
       timezoneId,
       offline: networkConditions.offline,
       javaScriptEnabled: true,
+      serviceWorkers: 'block',
     });
 
     if (
@@ -1075,6 +1076,7 @@ export async function runApprovedBrowserSession<T>(
       timezoneId,
       offline: networkConditions.offline,
       javaScriptEnabled: true,
+      serviceWorkers: 'block',
     });
 
     if (

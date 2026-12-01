@@ -5,6 +5,36 @@ import {
 } from "../packages/core/dist/index.js";
 
 describe("passive hosted inspection", () => {
+  it("discovers same-origin sitemap routes after HTML links", async () => {
+    const transport = vi.fn(async (request: { url: URL; method: string }) => ({
+      status: 200,
+      headers: {
+        "content-type":
+          request.url.pathname === "/sitemap.xml"
+            ? "application/xml"
+            : "text/html",
+      },
+      body: Buffer.from(
+        request.url.pathname === "/sitemap.xml"
+          ? "<urlset><url><loc>https://example.com/from-sitemap</loc></url><url><loc>https://outside.example/</loc></url></urlset>"
+          : "<h1>Page</h1>",
+      ),
+    }));
+    const report = await crawlHostedSite("https://example.com/", {
+      maxPages: 3,
+      includeSitemap: true,
+      resolver: async () => [{ address: "93.184.215.14", family: 4 }],
+      transport,
+    });
+    expect(
+      report.visitedPages.map((page) => new URL(page.url).pathname),
+    ).toEqual(["/", "/from-sitemap"]);
+    expect(report.ledger.counts.excluded).toBeGreaterThan(0);
+    expect(
+      transport.mock.calls.map(([request]) => request.url.pathname),
+    ).toEqual(["/", "/sitemap.xml", "/from-sitemap"]);
+  });
+
   it("crawls bounded same-origin static links through the pinned transport", async () => {
     const transport = vi.fn(async (request: { url: URL; method: string }) => ({
       status: 200,
