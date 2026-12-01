@@ -146,19 +146,31 @@ program
 program
   .command("scan-hosted")
   .description(
-    "Inspect an authorized public HTTPS site with a passive HEAD request",
+    "Inspect an authorized public HTTPS site with HEAD or bounded static crawling",
   )
   .argument("<url>", "HTTPS URL of a site you are authorized to inspect")
   .requiredOption(
     "--authorized",
     "Confirm you are authorized to inspect this site",
   )
-  .action(async (url: string) => {
+  .option("--crawl", "Crawl up to five same-origin static HTML pages")
+  .option("--max-pages <count>", "Crawl page limit (1–10; requires --crawl)")
+  .action(async (url: string, opts: { crawl?: boolean; maxPages?: string }) => {
     try {
-      const { inspectHostedSite } = await import("@owerva/core");
-      process.stdout.write(
-        `${JSON.stringify(await inspectHostedSite(url), null, 2)}\n`,
-      );
+      const { crawlHostedSite, inspectHostedSite } =
+        await import("@owerva/core");
+      if (opts.maxPages !== undefined && !opts.crawl) {
+        throw new Error("--max-pages requires --crawl");
+      }
+      const maxPages =
+        opts.maxPages === undefined ? undefined : Number(opts.maxPages);
+      const result = opts.crawl
+        ? await crawlHostedSite(url, maxPages === undefined ? {} : { maxPages })
+        : await inspectHostedSite(url);
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      if (opts.crawl && "ledger" in result && result.ledger.counts.error > 0) {
+        process.exitCode = EXIT_CODES.INFRA_OR_INCOMPLETE;
+      }
     } catch (err) {
       process.stderr.write(
         `Error: ${err instanceof Error ? err.message : String(err)}\n`,

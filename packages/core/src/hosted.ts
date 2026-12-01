@@ -5,6 +5,7 @@ import {
   type PinnedTransport,
   type ScopePolicy,
 } from "@owerva/scope";
+import { discoverSite } from "@owerva/crawler";
 
 /** A single, unauthenticated HEAD request. No browser or active scanner runs. */
 export async function inspectHostedSite(
@@ -68,4 +69,96 @@ export async function inspectHostedSite(
     coverage:
       "Single passive HEAD request; no page rendering, crawling, or active security scan",
   };
+}
+
+/** Static, same-origin HTML link discovery through the pinned HTTP transport. */
+export async function crawlHostedSite(
+  target: string,
+  options: {
+    maxPages?: number;
+    resolver?: DnsResolver;
+    transport?: PinnedTransport;
+  } = {},
+) {
+  const url = new URL(target);
+  if (url.protocol !== "https:" || url.username || url.password || url.port) {
+    throw new Error(
+      "Hosted crawl requires a public HTTPS URL without credentials or a custom port",
+    );
+  }
+  const maxPages = options.maxPages ?? 5;
+  if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 10) {
+    throw new Error("Hosted crawl maxPages must be an integer from 1 to 10");
+  }
+  const policy: ScopePolicy = {
+    mode: "production",
+    allowedOrigins: [url.origin],
+    allowLoopback: false,
+    allowNonFixtureModes: true,
+  };
+  const budget = new BudgetTracker({
+    maxPages,
+    maxDepth: 1,
+    maxRequests: maxPages + 4,
+    maxDurationMs: 60_000,
+    maxBytes: 2_000_000,
+  });
+  const timeout = setTimeout(
+    () => budget.cancel("Hosted crawl timed out"),
+    60_000,
+  );
+  try {
+    const discovery = await discoverSite({
+      seedUrl: url.toString(),
+      policy,
+      budget,
+      maxDepth: 1,
+      fetchPage: async (pageUrl) => {
+        const response = await constrainedFetch(pageUrl, {
+          policy,
+          budget,
+          method: "GET",
+          maxRedirects: 2,
+          headers: { Accept: "text/html" },
+          ...(options.resolver ? { resolver: options.resolver } : {}),
+          ...(options.transport ? { transport: options.transport } : {}),
+        });
+        if (response.outcome !== "completed") {
+          return {
+            kind: "error",
+            failureKind: "network",
+            reason: response.reason,
+          };
+        }
+        const rawType = response.headers["content-type"];
+        const contentType = Array.isArray(rawType) ? rawType[0] : rawType;
+        const anchors: string[] = [];
+        if (contentType?.toLowerCase().includes("text/html")) {
+          const html = response.body.toString("utf8");
+          const link = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+          let match: RegExpExecArray | null;
+          while (anchors.length < 100 && (match = link.exec(html)) !== null) {
+            const href = (match[1] ?? match[2] ?? "").replace(/&amp;/gi, "&");
+            if (href) anchors.push(href);
+          }
+        }
+        return {
+          kind: "http",
+          statusCode: response.status,
+          finalUrl: response.finalUrl,
+          anchors,
+        };
+      },
+    });
+    return {
+      target: url.toString(),
+      coverage:
+        "Bounded same-origin static HTML crawl; no JavaScript rendering or active security scan",
+      visitedPages: discovery.visitedPages,
+      ledger: discovery.ledger,
+      budget: budget.snapshot(),
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
 }

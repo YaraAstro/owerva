@@ -20,6 +20,7 @@ export interface PinnedTransportRequest {
   readonly headers: Record<string, string>;
   readonly body?: Buffer | string;
   readonly signal: AbortSignal;
+  readonly maxResponseBytes?: number;
 }
 
 export interface TransportResponse {
@@ -308,7 +309,18 @@ export const defaultPinnedTransport: PinnedTransport = (req) =>
       },
       (res) => {
         const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        let receivedBytes = 0;
+        res.on("data", (chunk: Buffer) => {
+          receivedBytes += chunk.byteLength;
+          if (
+            req.maxResponseBytes !== undefined &&
+            receivedBytes > req.maxResponseBytes
+          ) {
+            res.destroy(new Error("Response exceeds remaining byte budget"));
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on("end", () => {
           resolve({
             status: res.statusCode ?? 0,
@@ -416,6 +428,7 @@ export async function constrainedFetch(
         headers,
         ...(body !== undefined && redirectsFollowed === 0 ? { body } : {}),
         signal: budget.signal,
+        maxResponseBytes: budget.remainingBytes,
       });
     } catch (err) {
       return {
