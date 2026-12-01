@@ -75,3 +75,9 @@ The deployed internal-network checks observed:
 | Broker stopped while browser worker ran | Navigation `not-tested` with `EAI_AGAIN broker`; worker exit code `1` |
 
 The browser and broker containers and their Compose networks were removed after the checks. The built images remain cached. These results cover one Docker Desktop deployment and a passive job; they do not prove Podman Compose portability, active scanner containment, or persistent evidence collection.
+
+## Rootless Podman broker check (2026-12-01)
+
+`podman info --format '{{.Host.Security.Rootless}}'` returned `true`. With `OWERA_BROKER_JOB_DIR` set to the workspace for configuration validation only, `podman compose -f infrastructure/docker/compose.isolation.yaml config --quiet` passed. The broker image build reached the `node:22.20.0-bookworm-slim` base-image pull, then stopped because Docker Hub rejected the configured credentials (`unauthorized: incorrect username or password`). No Podman broker container or browser job ran in this check. The existing Docker Desktop passive staging smoke above is the only recorded live broker deployment result.
+
+The broker now explicitly destroys HTTP `CONNECT` and WebSocket upgrade sockets. Its local regression test confirms neither request becomes a tunnel. That test is an application-layer check; Podman network-side containment still requires a deployed worker and broker probe after the base image is available.

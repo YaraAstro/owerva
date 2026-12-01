@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { connect } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfigFromString } from "../packages/config/dist/index.js";
 import { WorkerBroker } from "../packages/core/dist/index.js";
@@ -133,6 +134,32 @@ async function request(
   });
 }
 
+async function rawTunnelAttempt(
+  url: string,
+  requestLine: string,
+): Promise<string> {
+  const endpoint = new URL(url);
+  return new Promise((resolve, reject) => {
+    const socket = connect(Number(endpoint.port), endpoint.hostname);
+    let received = "";
+    socket.setTimeout(2000, () =>
+      socket.destroy(new Error("Tunnel stayed open")),
+    );
+    socket.on("connect", () => {
+      socket.write(
+        `${requestLine}\r\nHost: ${endpoint.host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
+      );
+    });
+    socket.on("data", (chunk: Buffer) => {
+      received += chunk.toString("utf8");
+    });
+    socket.on("close", (hadError) => {
+      if (!hadError) resolve(received);
+    });
+    socket.on("error", reject);
+  });
+}
+
 describe("T30 egress broker boundary", () => {
   it("allows the registered job and denies another token, path, and request after budget exhaustion", async () => {
     const record = registration();
@@ -201,5 +228,20 @@ describe("T30 egress broker boundary", () => {
     });
     expect((await request(broker.url, record.token)).status).toBe(403);
     expect(broker.calls()).toBe(1);
+  });
+
+  it("never accepts CONNECT or WebSocket upgrade as an outbound tunnel", async () => {
+    const record = registration();
+    const broker = await start(record);
+    expect(
+      await rawTunnelAttempt(
+        broker.url,
+        "CONNECT staging.example.com:443 HTTP/1.1",
+      ),
+    ).not.toMatch(/^HTTP\/1\.1 200/m);
+    expect(
+      await rawTunnelAttempt(broker.url, "GET /v1/fetch HTTP/1.1"),
+    ).not.toMatch(/^HTTP\/1\.1 101/m);
+    expect(broker.calls()).toBe(0);
   });
 });

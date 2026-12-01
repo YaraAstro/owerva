@@ -112,7 +112,7 @@ function authorizedToken(raw: string | undefined, digest: string): boolean {
 export function createEgressBroker(options: BrokerOptions): http.Server {
   const budgets = new Map<string, BudgetTracker>();
   const requestTimes = new Map<string, number[]>();
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/v1/fetch") {
       json(res, 404, { error: "Unknown broker endpoint" });
       return;
@@ -278,6 +278,11 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
       });
     }
   });
+  // The API only brokers bounded HTTP requests. Never turn it into a tunnel,
+  // even if a client bypasses Playwright's request and WebSocket handlers.
+  server.on("upgrade", (_request, socket) => socket.destroy());
+  server.on("connect", (_request, socket) => socket.destroy());
+  return server;
 }
 
 export async function startEgressBroker(): Promise<http.Server> {
