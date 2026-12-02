@@ -1,5 +1,6 @@
 import {
   buildBrowserMatrix,
+  LIVE_CLOCK_SETTINGS,
   type BrowserMatrixPlan,
   type MatrixRuleSpec,
 } from '@owerva/browser';
@@ -86,6 +87,9 @@ export async function createAuditPlan(input: {
     viewports: config.viewports,
     targets: [targetUrl],
     rules: Array.from(ruleSpecsById.values()),
+    ...(config.scope.mode === 'fixture'
+      ? {}
+      : { clockSettings: LIVE_CLOCK_SETTINGS }),
   });
 
   const totalChecks = Array.from(plannedByAuditor.values()).reduce(

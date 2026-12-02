@@ -67,7 +67,9 @@ describe("browser session, crawler integration, and failure handling", () => {
         brokerFetch: async () => ({
           status: 200,
           headers: { "content-type": "text/html; charset=utf-8" },
-          body: Buffer.from("<!doctype html><title>Clock probe</title>"),
+          body: Buffer.from(
+            '<!doctype html><title>Clock probe</title><script>setTimeout(() => { throw new Error("first runtime issue") }, 300); setTimeout(() => { throw new TypeError("second runtime issue") }, 500); setTimeout(() => console.error("third console issue"), 700)</script>',
+          ),
         }),
       },
     );
@@ -77,6 +79,14 @@ describe("browser session, crawler integration, and failure handling", () => {
       expect(result.snapshot.environmentMetadata.clockSettings).toEqual({
         deterministic: false,
       });
+      expect(result.snapshot.pageErrors).toEqual(
+        expect.arrayContaining(["first runtime issue", "second runtime issue"]),
+      );
+      expect(result.snapshot.consoleMessages).toEqual(
+        expect.arrayContaining([
+          { type: "error", text: "third console issue" },
+        ]),
+      );
     }
   }, 15_000);
 

@@ -31,6 +31,7 @@ import {
   DEFAULT_MATRIX_SCALE,
   DEFAULT_MATRIX_TIMEZONE,
   DEFAULT_NETWORK_CONDITIONS,
+  LIVE_CLOCK_SETTINGS,
   HEADLESS_EMULATION_NOTE,
   getBrowserEngineName,
   getEngineCoverageNote,
@@ -61,8 +62,6 @@ export type { Page as PlaywrightPage };
 // A frozen clock is useful for repeatable fixture and visual runs, but a live
 // server renders with its own current time. Freezing only the client can make
 // server and client markup disagree during hydration.
-const LIVE_CLOCK_SETTINGS: ClockSettings = { deterministic: false };
-
 function clockSettingsForScope(
   policy: ScopePolicy | null | undefined,
   requested?: ClockSettings,
@@ -779,6 +778,24 @@ export async function openApprovedPage(
       waitUntil: "domcontentloaded",
       timeout: timeoutMs,
     });
+
+    if (scope.policy.mode !== "fixture") {
+      try {
+        await page.waitForLoadState("load", {
+          timeout: Math.min(timeoutMs, 10_000),
+        });
+        // Client frameworks can report hydration errors shortly after load.
+        // Observe a bounded interval before recording console coverage.
+        await page.waitForTimeout(1500);
+      } catch (error) {
+        return {
+          outcome: "not-tested",
+          reason: `Page did not settle for console coverage: ${error instanceof Error ? error.message : String(error)}`,
+          status: navResponse?.status() ?? null,
+          pageErrors,
+        };
+      }
+    }
 
     if (pageCrashed) {
       return {

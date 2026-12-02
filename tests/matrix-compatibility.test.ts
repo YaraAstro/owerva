@@ -15,7 +15,13 @@ import {
   type PageSnapshot,
 } from '../packages/browser/dist/index.js';
 import { loadConfigFromString } from '../packages/config/dist/index.js';
-import { EXIT_CODES, runAudit } from '../packages/core/dist/index.js';
+import {
+  createAuditPlan,
+  EXIT_CODES,
+  runAudit,
+  selectAllowedAuditors,
+  type AuditorContext,
+} from '../packages/core/dist/index.js';
 import { startFixtureServer } from '../fixtures/web/server.mjs';
 
 const tempDirs: string[] = [];
@@ -35,6 +41,29 @@ async function makeTempArtifactsDir() {
 }
 
 describe('browser matrix, partial engine failure, and compatibility auditor', () => {
+  it('records the live clock setting in a staging plan', async () => {
+    const targetUrl = 'https://staging.example.com/';
+    const config = loadConfigFromString(
+      JSON.stringify({
+        version: 1,
+        profile: 'quick',
+        target: { baseUrl: targetUrl },
+        scope: { mode: 'staging', allowedOrigins: ['https://staging.example.com'] },
+        auditors: ['navigation'],
+      }),
+      { format: 'json' },
+    ).config;
+    const plan = await createAuditPlan({
+      config,
+      targetUrl,
+      activeAuditors: selectAllowedAuditors(['navigation']),
+      context: { config } as AuditorContext,
+    });
+    expect(plan.matrixPlan.toPlannedMatrix().clockSettings).toEqual({
+      deterministic: false,
+    });
+  });
+
   it('generates unique planned work IDs and exact matrix cardinality', () => {
     const plan = buildBrowserMatrix({
       targets: ['http://127.0.0.1:4173/good', 'http://127.0.0.1:4173/about'],
@@ -319,7 +348,10 @@ describe('browser matrix, partial engine failure, and compatibility auditor', ()
             browser: 'webkit',
             viewport: { width: 375, height: 812 },
           },
-          snapshot: baseSnapshot(500, 420, 1),
+          snapshot: {
+            ...baseSnapshot(500, 420, 1),
+            pageErrors: ['first runtime issue', 'second runtime issue'],
+          },
           evidenceIds: ['ev-2'],
         },
       ],
@@ -348,6 +380,7 @@ describe('browser matrix, partial engine failure, and compatibility auditor', ()
 
     expect(navParity?.outcome).toBe('manual-review');
     expect(consoleRes?.outcome).toBe('manual-review');
+    expect(consoleRes?.reason).toContain('2 uncaught page error(s), 1 console error(s)');
     expect(renderAdv?.outcome).toBe('manual-review');
     expect(
       out.findings.every((f) => f.verification === 'manual-review'),

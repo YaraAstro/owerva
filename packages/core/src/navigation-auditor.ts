@@ -92,7 +92,14 @@ export function createNavigationAuditor(): Auditor {
             viewport: snapshot.viewport,
             environment: env,
             environmentMetadata: snapshot.environmentMetadata,
-            pageErrors: snapshot.pageErrors,
+            pageErrorsCount: snapshot.pageErrors.length,
+            pageErrors: snapshot.pageErrors.slice(0, 50),
+            consoleErrorsCount: snapshot.consoleMessages.filter(
+              (message) => message.type === 'error',
+            ).length,
+            consoleErrors: snapshot.consoleMessages
+              .filter((message) => message.type === 'error')
+              .slice(0, 50),
             requestsCount: snapshot.requests.length,
             responsesCount: snapshot.responses.length,
           }),

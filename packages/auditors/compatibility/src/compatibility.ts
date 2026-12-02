@@ -309,9 +309,21 @@ export async function evaluateCompatibility(
       new Set(consoleFailed.map((o) => o.environment.browser)),
     ).join(', ');
     const outcome = allFailed ? 'failed' : 'manual-review';
-    const reason = allFailed
+    const pageErrorCount = consoleFailed.reduce(
+      (count, obs) => count + obs.snapshot.pageErrors.length,
+      0,
+    );
+    const consoleErrorCount = consoleFailed.reduce(
+      (count, obs) =>
+        count +
+        obs.snapshot.consoleMessages.filter((message) => message.type === 'error')
+          .length,
+      0,
+    );
+    const scopeReason = allFailed
       ? `Console/page errors observed across all tested engines (${failedEngines})`
       : `Engine-specific console/page errors observed on [${failedEngines}]`;
+    const reason = `${scopeReason}: ${pageErrorCount} uncaught page error(s), ${consoleErrorCount} console error(s). Inspect redacted navigation evidence for messages.`;
 
     results.push({
       ruleId: COMPAT_RULE_CONSOLE_FAILURE,
