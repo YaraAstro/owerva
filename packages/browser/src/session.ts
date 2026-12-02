@@ -58,6 +58,21 @@ export interface ApprovedPageTarget {
 
 export type { Page as PlaywrightPage };
 
+// A frozen clock is useful for repeatable fixture and visual runs, but a live
+// server renders with its own current time. Freezing only the client can make
+// server and client markup disagree during hydration.
+const LIVE_CLOCK_SETTINGS: ClockSettings = { deterministic: false };
+
+function clockSettingsForScope(
+  policy: ScopePolicy | null | undefined,
+  requested?: ClockSettings,
+): ClockSettings {
+  return (
+    requested ??
+    (policy?.mode === "fixture" ? DEFAULT_CLOCK_SETTINGS : LIVE_CLOCK_SETTINGS)
+  );
+}
+
 export function getBrowserExecutablePath(
   browser: BrowserName = "chromium",
 ): string {
@@ -429,8 +444,10 @@ export async function openApprovedPage(
   const timezoneId = normalizedTarget.timezoneId ?? DEFAULT_TIMEZONE_ID;
   const networkConditions =
     normalizedTarget.networkConditions ?? DEFAULT_NETWORK_CONDITIONS;
-  const clockSettings =
-    normalizedTarget.clockSettings ?? DEFAULT_CLOCK_SETTINGS;
+  const clockSettings = clockSettingsForScope(
+    scope.policy,
+    normalizedTarget.clockSettings,
+  );
   const captureScreenshot = normalizedTarget.captureScreenshot ?? false;
   const fullPageScreenshot = normalizedTarget.fullPageScreenshot ?? false;
   const resolver = scope.resolver ?? defaultDnsResolver;
@@ -1253,7 +1270,10 @@ export async function runApprovedBrowserSession<T>(
   const timezoneId = options.timezoneId ?? DEFAULT_TIMEZONE_ID;
   const networkConditions =
     options.networkConditions ?? DEFAULT_NETWORK_CONDITIONS;
-  const clockSettings = options.clockSettings ?? DEFAULT_CLOCK_SETTINGS;
+  const clockSettings = clockSettingsForScope(
+    scope.policy,
+    options.clockSettings,
+  );
   const resolver = scope.resolver ?? defaultDnsResolver;
   const launcher = scope.browserLauncher ?? defaultBrowserLauncher;
   const chromiumSandbox = scope.chromiumSandbox ?? true;

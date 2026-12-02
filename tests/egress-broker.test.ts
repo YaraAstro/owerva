@@ -187,6 +187,44 @@ describe("T30 egress broker boundary", () => {
     expect(broker.calls()).toBe(0);
   });
 
+  it("revalidates DNS after a same-origin redirect before a second connection", async () => {
+    const record = registration();
+    let resolutions = 0;
+    let connections = 0;
+    const broker = createEgressBroker({
+      loadRegistration: async () => record,
+      resolver: async () => {
+        resolutions += 1;
+        return [
+          {
+            address: resolutions === 1 ? "93.184.215.14" : "169.254.169.254",
+            family: 4,
+          },
+        ];
+      },
+      transport: async ({ pinnedAddress }) => {
+        expect(pinnedAddress).toBe("93.184.215.14");
+        connections += 1;
+        return {
+          status: 302,
+          headers: { location: "/good" },
+          body: Buffer.alloc(0),
+        };
+      },
+    });
+    servers.push(broker);
+    await new Promise<void>((resolve) =>
+      broker.listen(0, "127.0.0.1", resolve),
+    );
+    const bound = broker.address();
+    if (!bound || typeof bound === "string") throw new Error("No broker port");
+    const endpoint = `http://127.0.0.1:${bound.port}/v1/fetch`;
+    expect((await request(endpoint, record.token)).status).toBe(200);
+    expect((await request(endpoint, record.token)).status).toBe(403);
+    expect(resolutions).toBe(2);
+    expect(connections).toBe(1);
+  });
+
   it("round trips through the browser transport and rejects an off-scope redirect", async () => {
     const record = registration();
     const broker = await start(record);

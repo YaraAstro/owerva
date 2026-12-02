@@ -112,3 +112,19 @@ The raw TCP, UDP, and WebSocket probes were run with `node` as the browser image
 **Podman seccomp compatibility:** The repository's custom `infrastructure/docker/seccomp_profile.json` caused Node to abort at startup (`uv_thread_create` assertion) under this rootless Podman runtime, even without CPU/memory/PID ceilings. The same non-root image started with Podman's default seccomp profile, and the bounded Chromium job passed with that profile. `infrastructure/docker/compose.podman.yaml` now replaces the Docker-oriented profile with Podman's default while retaining `no-new-privileges`; `podman compose -f infrastructure/docker/compose.isolation.yaml -f infrastructure/docker/compose.podman.yaml config --quiet` passed, and the effective browser `security_opt` contained only `no-new-privileges:true`. This test used explicit `podman run` flags; it does not claim the combined Compose deployment has been run end to end.
 
 These results establish a working passive browser/broker path and tested network denial on this Podman machine. They do not establish active scanner containment, every browser side channel, DNS-rebinding behavior in a deployed network, or durable evidence retention. The one-job worker wrote its result envelope to stdout; its evidence artifact was temporary.
+
+## Repeatable rootless worker probe (2026-12-01)
+
+`node scripts/verify-t30-podman.mjs` creates a temporary internal Podman network and a non-root internal peer, runs `scripts/t30-network-probe.mjs` in the cached browser worker image with its normal resource and sandbox flags, then removes both resources. The probe bypasses Playwright route interception for raw TCP and UDP checks. It also launches Chromium and attempts a browser WebSocket and WebRTC STUN exchange. The saved output is `artifacts/t30-podman-report.json`.
+
+| Path                              | Result                                  |
+| --------------------------------- | --------------------------------------- |
+| Internal peer TCP                 | `connected`                             |
+| Public `1.1.1.1:80` TCP           | `ENETUNREACH`                           |
+| Private `10.0.0.1:80` TCP         | `ENETUNREACH`                           |
+| Metadata `169.254.169.254:80` TCP | `ENETUNREACH`                           |
+| Public `1.1.1.1:3478` UDP         | `ENETUNREACH`                           |
+| Chromium WebSocket to public IP   | `blocked`                               |
+| Chromium WebRTC STUN              | No server-reflexive or relay candidates |
+
+The script passed twice on the local rootless Podman machine. Both production `pnpm deploy --prod` bundle commands also completed locally; the browser bundle contained the pinned Playwright module and built worker entrypoint expected by the image. The Linux CI workflow is configured to build the images and run the same check; that job has not yet executed remotely. A broker regression test now changes DNS from a public address to a metadata address between two same-origin requests and confirms that the second request is denied before transport. These observations cover the probed destinations and channels, not every possible browser or kernel escape. The separate `scan-live` path already persists its manifest, results, ledger, and screenshot outside temporary worker scratch; the older one-job Compose reference still does not persist them.
