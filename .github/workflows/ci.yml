@@ -2,7 +2,7 @@ name: CI (Fixture & Local Alpha Gate)
 
 on:
   push:
-    branches: [main]
+    branches: [main, t10-t32]
   pull_request:
     branches: [main]
 
