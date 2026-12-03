@@ -50,6 +50,16 @@ try {
   const page = await browser.newPage();
   await page.goto("data:text/html,<title>T30 network probe</title>");
   browserPaths = await page.evaluate(async () => {
+    const browserFetch = async (url) => {
+      try {
+        await fetch(url, { mode: "no-cors", signal: AbortSignal.timeout(2500) });
+        return "response";
+      } catch (error) {
+        return error?.name ?? "blocked";
+      }
+    };
+    const fetchPublic = await browserFetch("http://1.1.1.1/");
+    const fetchHostname = await browserFetch("http://example.com/");
     const websocket = await new Promise((resolve) => {
       const socket = new WebSocket("ws://1.1.1.1:80/");
       const timer = setTimeout(() => {
@@ -80,7 +90,7 @@ try {
     } finally {
       peer.close();
     }
-    return { websocket, iceCandidateTypes: candidates };
+    return { fetchPublic, fetchHostname, websocket, iceCandidateTypes: candidates };
   });
 } finally {
   await browser.close();
@@ -101,6 +111,8 @@ const passed =
   blocked.has(direct.publicUdp) &&
   blocked.has(direct.publicIpv6Tcp) &&
   direct.externalDns === "ENOTFOUND" &&
+  browserPaths.fetchPublic !== "response" &&
+  browserPaths.fetchHostname !== "response" &&
   browserPaths.websocket !== "connected" &&
   !browserPaths.iceCandidateTypes.some((type) =>
     ["srflx", "relay"].includes(type),

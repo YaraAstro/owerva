@@ -453,6 +453,9 @@ importers:
       '@owerva/auditor-experience':
         specifier: workspace:*
         version: link:../auditors/experience
+      '@owerva/auditor-privacy':
+        specifier: workspace:*
+        version: link:../auditors/privacy
       '@owerva/auditor-responsive':
         specifier: workspace:*
         version: link:../auditors/responsive

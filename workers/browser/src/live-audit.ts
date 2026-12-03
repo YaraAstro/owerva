@@ -8,9 +8,11 @@ import { createBrokerTransport } from "./index.js";
 const PASSIVE_AUDITORS = new Set([
   "navigation",
   "responsive",
+  "responsive-extended",
   "security",
   "discoverability",
   "technical-seo",
+  "privacy",
   "compatibility",
   "experience",
   "accessibility",

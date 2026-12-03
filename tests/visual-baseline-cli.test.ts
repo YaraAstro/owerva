@@ -34,8 +34,61 @@ describe('visual baseline review CLI', () => {
       run('reject', rejectedPath);
       const rejected = VisualBaseline.parse(JSON.parse(await readFile(rejectedPath, 'utf8')));
       expect(rejected.approval.status).toBe('rejected');
+
+      const revisionImage = Buffer.from('changed-fixture-image-bytes');
+      const revisionPath = path.join(dir, 'revision-candidate.json');
+      const revisionImagePath = path.join(dir, 'revision-candidate.png');
+      await writeFile(revisionPath, JSON.stringify(createPendingBaseline({
+        baselineId: 'new-run-candidate', approvedRunId: 'fixture-run-2',
+        target: pending.target, scenario: pending.scenario, state: pending.state,
+        browser: pending.browser, browserVersion: pending.browserVersion,
+        viewport: pending.viewport, captureBuffer: revisionImage,
+      })));
+      await writeFile(revisionImagePath, revisionImage);
+      const revisionOutput = path.join(dir, 'approved-revision.json');
+      execFileSync(process.execPath, [
+        cli, 'visual-baseline-review', revisionPath, '--image', revisionImagePath,
+        '--decision', 'approve', '--actor', 'fixture-owner', '--reason', 'Approved fixture redesign',
+        '--previous', approvedPath, '--previous-image', imagePath, '--output', revisionOutput,
+      ]);
+      const revision = VisualBaseline.parse(JSON.parse(await readFile(revisionOutput, 'utf8')));
+      expect(revision.baselineId).toBe(approved.baselineId);
+      expect(revision.approval.history).toHaveLength(2);
+      expect(revision.approval.history[1]?.previousHash).toBe(approved.captureHash);
+      expect(revision.captureHash).not.toBe(approved.captureHash);
+      const rejectedRevisionPath = path.join(dir, 'rejected-revision.json');
+      execFileSync(process.execPath, [
+        cli, 'visual-baseline-review', revisionPath, '--image', revisionImagePath,
+        '--decision', 'reject', '--actor', 'fixture-owner', '--reason', 'Rejected fixture redesign',
+        '--previous', approvedPath, '--previous-image', imagePath, '--output', rejectedRevisionPath,
+      ]);
+      const rejectedRevision = VisualBaseline.parse(JSON.parse(await readFile(rejectedRevisionPath, 'utf8')));
+      expect(rejectedRevision.approval.status).toBe('rejected');
+      expect(rejectedRevision.approval.history).toHaveLength(2);
+      expect(rejectedRevision.approval.history[1]?.previousHash).toBe(approved.captureHash);
+      expect(VisualBaseline.parse(JSON.parse(await readFile(approvedPath, 'utf8'))).approval.status).toBe('approved');
+
+      const mismatchedPath = path.join(dir, 'mismatched-candidate.json');
+      await writeFile(mismatchedPath, JSON.stringify(createPendingBaseline({
+        baselineId: 'mismatch', approvedRunId: 'fixture-run-3',
+        target: 'http://127.0.0.1:4173/different', scenario: pending.scenario, state: pending.state,
+        browser: pending.browser, browserVersion: pending.browserVersion,
+        viewport: pending.viewport, captureBuffer: revisionImage,
+      })));
+      expect(() => execFileSync(process.execPath, [
+        cli, 'visual-baseline-review', mismatchedPath, '--image', revisionImagePath,
+        '--decision', 'approve', '--actor', 'fixture-owner', '--reason', 'Wrong target',
+        '--previous', approvedPath, '--previous-image', imagePath,
+        '--output', path.join(dir, 'invalid-revision.json'),
+      ], { stdio: 'pipe' })).toThrow();
       await writeFile(imagePath, Buffer.from('wrong-image'));
       expect(() => run('approve', path.join(dir, 'invalid.json'))).toThrow();
+      expect(() => execFileSync(process.execPath, [
+        cli, 'visual-baseline-review', revisionPath, '--image', revisionImagePath,
+        '--decision', 'approve', '--actor', 'fixture-owner', '--reason', 'Wrong previous image',
+        '--previous', approvedPath, '--previous-image', imagePath,
+        '--output', path.join(dir, 'invalid-hash.json'),
+      ], { stdio: 'pipe' })).toThrow();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

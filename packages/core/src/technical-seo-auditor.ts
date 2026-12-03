@@ -16,6 +16,39 @@ const RULES = [
   RULE_DISC_HEADINGS, RULE_DISC_METADATA, RULE_DISC_STRUCTURED_DATA,
 ] as const;
 
+const PARTIAL_LOAD_REASON = 'Full load event was not observed; DOM-based SEO signals may still change';
+
+/** Preserve fetched sitemap evidence while downgrading provisional DOM observations. */
+export function qualifyTechnicalSeoPartialLoad(input: {
+  readonly results: readonly TestResult[];
+  readonly coverage: readonly CoverageEntry[];
+  readonly findings: readonly Finding[];
+}): { results: TestResult[]; coverage: CoverageEntry[]; findings: Finding[] } {
+  const affected = (ruleId: string) => ruleId !== RULE_DISC_SITEMAP;
+  return {
+    results: input.results.map((result) =>
+      affected(result.ruleId) && (result.outcome === 'passed' || result.outcome === 'failed' || result.outcome === 'manual-review')
+        ? { ...result, outcome: 'manual-review', reason: result.reason ? `${result.reason}; ${PARTIAL_LOAD_REASON}` : PARTIAL_LOAD_REASON }
+        : result,
+    ),
+    coverage: input.coverage.map((entry) =>
+      affected(entry.ruleId) && (entry.outcome === 'passed' || entry.outcome === 'failed' || entry.outcome === 'manual-review')
+        ? { ...entry, outcome: 'manual-review', reason: entry.reason ? `${entry.reason}; ${PARTIAL_LOAD_REASON}` : PARTIAL_LOAD_REASON }
+        : entry,
+    ),
+    findings: input.findings.map((finding) =>
+      affected(finding.ruleId)
+        ? {
+            ...finding,
+            confidence: 'medium', verification: 'manual-review',
+            manualReviewReason: PARTIAL_LOAD_REASON,
+            actual: `${finding.actual}; ${PARTIAL_LOAD_REASON}`,
+          }
+        : finding,
+    ),
+  };
+}
+
 export function createTechnicalSeoAuditor(): Auditor {
   return {
     id: 'technical-seo',
@@ -83,6 +116,7 @@ export function createTechnicalSeoAuditor(): Auditor {
           headingLevels: safeSignals.headings.map((heading) => heading.level),
           jsonLdBlockCount: safeSignals.jsonLdScripts.length,
           jsonLdBlockBytes: safeSignals.jsonLdScripts.map((script) => Buffer.byteLength(script)),
+          loadEventObserved: primary.snapshot.loadEventObserved ?? true,
         }),
         source: 'technical-seo-auditor', sourceVersion: DISC_EXT_RULE_VERSION,
         hint: 'discoverability-signals',
@@ -107,21 +141,15 @@ export function createTechnicalSeoAuditor(): Auditor {
         evidenceIds: [...primary.evidenceIds, evidence.id],
         planned: true,
       });
-      const incomplete = primary.snapshot.loadEventObserved === false;
-      const reason = 'Full load event was not observed; rendered SEO signals may be incomplete';
-      const results: TestResult[] = evaluated.results.map((result) =>
-        incomplete && result.outcome === 'passed'
-          ? { ...result, outcome: 'not-tested', reason }
-          : result,
-      );
-      const coverage: CoverageEntry[] = evaluated.coverage.map((entry) =>
-        incomplete && entry.outcome === 'passed'
-          ? { ...entry, outcome: 'not-tested', reason }
-          : entry,
-      );
-      const findings: Finding[] = [...evaluated.findings];
+      const qualified = primary.snapshot.loadEventObserved === false
+        ? qualifyTechnicalSeoPartialLoad(evaluated)
+        : evaluated;
       return {
-        runId: context.runId, results, findings, coverage, artifacts: [evidence],
+        runId: context.runId,
+        results: [...qualified.results],
+        findings: [...qualified.findings],
+        coverage: [...qualified.coverage],
+        artifacts: [evidence],
       };
     },
   };

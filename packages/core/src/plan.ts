@@ -23,13 +23,17 @@ import {
 import { createNavigationAuditor } from './navigation-auditor.js';
 import { createExperienceAuditor } from './experience-auditor.js';
 import { createTechnicalSeoAuditor } from './technical-seo-auditor.js';
+import { createPrivacyAuditor } from './privacy-auditor.js';
+import { createExtendedResponsiveAuditor } from './extended-responsive-auditor.js';
 
 export const AUDITOR_ALLOWLIST: Readonly<Record<string, () => Auditor>> = {
   navigation: createNavigationAuditor,
   responsive: createResponsiveAuditor,
+  'responsive-extended': createExtendedResponsiveAuditor,
   security: createSecurityAuditor,
   discoverability: createDiscoverabilityAuditor,
   'technical-seo': createTechnicalSeoAuditor,
+  privacy: createPrivacyAuditor,
   compatibility: createCompatibilityAuditor,
   accessibility: createAccessibilityAuditor,
   performance: createPerformanceAuditor,

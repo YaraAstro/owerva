@@ -13,6 +13,7 @@ import {
   evaluatePolicy,
 } from '../packages/policy/dist/index.js';
 import {
+  categoryForRule,
   formatCanonicalJsonReport,
   formatHtmlReport,
   toPortableEvidenceHref,
@@ -322,6 +323,33 @@ describe('findings fingerprints, comparisons, policy, and reporters', () => {
     const jsonA = formatCanonicalJsonReport({ b: 1, a: { z: 2, y: 3 } });
     const jsonB = formatCanonicalJsonReport({ a: { y: 3, z: 2 }, b: 1 });
     expect(jsonA).toBe(jsonB);
+  });
+
+  it('groups findings and coverage into offline category controls without losing unknown rules', () => {
+    expect(categoryForRule('OWERVA-SEC-CSP')).toBe('security');
+    expect(categoryForRule('OWERVA-A11Y-COLOR-CONTRAST')).toBe('accessibility');
+    expect(categoryForRule('OWERVA-EXP-STATEFUL-A11Y')).toBe('accessibility');
+    expect(categoryForRule('CUSTOM-CHECK')).toBe('other');
+    const html = formatHtmlReport({
+      result: {
+        runId: 'category-fixture', results: [], artifacts: [],
+        findings: [
+          makeFinding({ observationId: 'sec', ruleId: 'OWERVA-SEC-CSP', evidenceIds: [] }),
+          makeFinding({ observationId: 'visual', ruleId: 'OWERVA-VISUAL-OVERFLOW', evidenceIds: [] }),
+          makeFinding({ observationId: 'other', ruleId: 'CUSTOM-CHECK', evidenceIds: [] }),
+        ],
+        coverage: [{
+          targetId: 'http://127.0.0.1:4173/fixture', ruleId: 'OWERVA-SEC-CSP',
+          environment: ENV_MOBILE, planned: true, outcome: 'failed',
+        }],
+      },
+    });
+    expect(html).toContain('name="report-category"');
+    expect(html).toContain('#report-security:checked ~ #panel-security { display: block; }');
+    const securityPanel = html.split('id="panel-security">')[1]?.split('</div>')[0];
+    expect(securityPanel).toContain('OWERVA-SEC-CSP');
+    expect(securityPanel).not.toContain('OWERVA-VISUAL-OVERFLOW');
+    expect(html.split('id="panel-other">')[1]?.split('</div>')[0]).toContain('CUSTOM-CHECK');
   });
 
   it('executes CLI compare and report subcommands against saved results.json files', async () => {

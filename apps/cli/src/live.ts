@@ -89,8 +89,11 @@ export async function runLiveScan(configFile: string, approvalFile: string, base
       "Live browser matrix requires the standard profile, <=3 distinct engines, <=3 viewports, navigation/responsive/compatibility auditors only, and no journeys, supplied routes, or sitemap",
     );
   const performanceRequested = config.auditors.includes("performance");
-  const maxRequests = matrixMode ? 600 : performanceRequested ? 300 : 100;
-  const maxBytes = matrixMode ? 50_000_000 : performanceRequested ? 20_000_000 : 10_000_000;
+  const privacyRequested = config.auditors.includes("privacy") && Boolean(config.privacyConsent);
+  if (privacyRequested && config.privacyConsent?.journey.triggerActionSelector)
+    throw new ConfigValidationError('Live consent scans cannot click a secondary trigger control');
+  const maxRequests = matrixMode ? 600 : performanceRequested || privacyRequested ? 300 : 100;
+  const maxBytes = matrixMode ? 50_000_000 : performanceRequested || privacyRequested ? 20_000_000 : 10_000_000;
   const maxPages = matrixMode ? 1 : 3;
   const maxDepth = matrixMode ? 0 : 2;
   const maxDurationMs = matrixMode ? 600_000 : 180_000;

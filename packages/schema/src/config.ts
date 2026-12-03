@@ -9,6 +9,7 @@ export type BrowserName = z.infer<typeof BrowserName>;
 export const AuditorName = z.enum([
   "navigation",
   "responsive",
+  "responsive-extended",
   "security",
   "discoverability",
   "technical-seo",
@@ -120,6 +121,42 @@ export const EvidenceConfig = z
   .strict();
 export type EvidenceConfig = z.infer<typeof EvidenceConfig>;
 
+const ConsentControlSelector = z.string().regex(/^#[A-Za-z][A-Za-z0-9_-]*$/, {
+  message: 'Consent controls require a single element ID selector',
+});
+
+export const PrivacyConsentConfig = z.object({
+  policy: z.object({
+    allowedPreConsentOrigins: z.array(HttpUrl),
+    allowedPostAcceptOrigins: z.array(HttpUrl),
+    deniedAfterRejectOrigins: z.array(HttpUrl),
+    requiredCookieAttributes: z.object({
+      secure: z.boolean().optional(),
+      httpOnly: z.boolean().optional(),
+      sameSite: z.enum(['Strict', 'Lax', 'None']).optional(),
+    }).strict().optional(),
+  }).strict(),
+  journey: z.object({
+    acceptSelector: ConsentControlSelector,
+    rejectSelector: ConsentControlSelector,
+    triggerActionSelector: ConsentControlSelector.optional(),
+    settleMs: z.number().int().min(0).max(1000).optional(),
+  }).strict(),
+}).strict();
+export type PrivacyConsentConfig = z.infer<typeof PrivacyConsentConfig>;
+
+export const WebFeaturesPolicy = z.object({
+  targetBrowsers: z.array(BrowserName).min(1).max(3),
+  minVersions: z.object({
+    chromium: z.string().regex(/^\d+(?:\.\d+)*$/).optional(),
+    firefox: z.string().regex(/^\d+(?:\.\d+)*$/).optional(),
+    webkit: z.string().regex(/^\d+(?:\.\d+)*$/).optional(),
+  }).strict().optional(),
+  requireBaseline: z.boolean().optional(),
+  declaredFeatureIds: z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)).min(1).max(64),
+}).strict();
+export type WebFeaturesPolicy = z.infer<typeof WebFeaturesPolicy>;
+
 export const AuditConfig = z
   .object({
     version: z.literal(SCHEMA_VERSION),
@@ -130,6 +167,8 @@ export const AuditConfig = z
     viewports: z.array(Viewport).min(1),
     auditors: z.array(AuditorName).min(1),
     journeys: z.array(JourneyDefinition).max(3).optional(),
+    privacyConsent: PrivacyConsentConfig.optional(),
+    webFeaturesPolicy: WebFeaturesPolicy.optional(),
     evidence: EvidenceConfig,
   })
   .strict();

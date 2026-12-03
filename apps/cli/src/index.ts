@@ -7,7 +7,7 @@ import {
   loadConfigFromString,
   type ResolvedConfig,
 } from "@owerva/config";
-import { approveBaseline, computeCaptureHash, rejectBaseline } from "@owerva/auditor-visual";
+import { approveBaseline, computeCaptureHash, rejectBaseline, reviewBaselineRevision } from "@owerva/auditor-visual";
 import {
   ConfigValidationError,
   EXIT_CODES,
@@ -207,8 +207,10 @@ program
   .requiredOption("--decision <decision>", "approve or reject")
   .requiredOption("--actor <name>", "Person making the baseline decision")
   .requiredOption("--reason <text>", "Reason for the decision")
+  .option("--previous <file>", "Previously approved baseline JSON for revision history")
+  .option("--previous-image <file>", "PNG matching the previously approved baseline")
   .requiredOption("--output <file>", "New reviewed baseline JSON file")
-  .action(async (candidate: string, opts: { image: string; decision: string; actor: string; reason: string; output: string }) => {
+  .action(async (candidate: string, opts: { image: string; decision: string; actor: string; reason: string; previous?: string; previousImage?: string; output: string }) => {
     try {
       if (opts.decision !== 'approve' && opts.decision !== 'reject')
         throw new ConfigValidationError('Decision must be approve or reject');
@@ -218,9 +220,23 @@ program
         throw new ConfigValidationError('Candidate PNG hash does not match baseline metadata');
       if (baseline.approval.status !== 'pending')
         throw new ConfigValidationError('Only a pending candidate can be reviewed');
-      const reviewed = opts.decision === 'approve'
-        ? approveBaseline({ baseline, actor: opts.actor, reason: opts.reason })
-        : rejectBaseline({ baseline, actor: opts.actor, reason: opts.reason });
+      if (Boolean(opts.previous) !== Boolean(opts.previousImage))
+        throw new ConfigValidationError('--previous and --previous-image must be supplied together');
+      let reviewed;
+      if (opts.previous && opts.previousImage) {
+        const previous = VisualBaseline.parse(JSON.parse(await readFile(opts.previous, 'utf8')));
+        const previousImage = await readFile(opts.previousImage);
+        if (computeCaptureHash(previousImage) !== previous.captureHash)
+          throw new ConfigValidationError('Previous PNG hash does not match baseline metadata');
+        reviewed = reviewBaselineRevision({
+          previous, candidate: baseline, decision: opts.decision,
+          actor: opts.actor, reason: opts.reason,
+        });
+      } else {
+        reviewed = opts.decision === 'approve'
+          ? approveBaseline({ baseline, actor: opts.actor, reason: opts.reason })
+          : rejectBaseline({ baseline, actor: opts.actor, reason: opts.reason });
+      }
       await writeFile(opts.output, `${JSON.stringify(reviewed, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
       process.stdout.write(`${JSON.stringify({ status: reviewed.approval.status, baselineId: reviewed.baselineId, output: path.resolve(opts.output), captureHash: reviewed.captureHash }, null, 2)}\n`);
     } catch (err) {

@@ -10,7 +10,9 @@ import { getChromiumExecutablePath } from '@owerva/browser';
 import {
   COMPAT_RULES,
   COMPAT_RULE_VERSION,
+  COMPAT_RULE_WEB_FEATURES,
   evaluateCompatibility,
+  evaluateWebFeaturesAdvisory,
 } from '@owerva/auditor-compatibility';
 import {
   DISC_RULE_VERSION,
@@ -636,6 +638,14 @@ export function createCompatibilityAuditor(): Auditor {
           });
         }
       }
+      if (context.config.webFeaturesPolicy) {
+        checks.push({
+          ruleId: COMPAT_RULE_WEB_FEATURES,
+          ruleVersion: COMPAT_RULE_VERSION,
+          targetId: context.targetUrl,
+          environment: defaultEnvironments(context)[0]!,
+        });
+      }
       return checks;
     },
 
@@ -661,11 +671,53 @@ export function createCompatibilityAuditor(): Auditor {
         planned: true,
       });
 
+      const webPolicy = context.config.webFeaturesPolicy;
+      const webFeaturesOut = webPolicy
+        ? await evaluateWebFeaturesAdvisory({
+            runId: context.runId,
+            targetId: context.targetUrl,
+            observedFeatures: webPolicy.declaredFeatureIds.map((featureId) => ({
+              featureId,
+              source: 'declared' as const,
+              detail: 'Declared in scan configuration; usage not independently verified',
+            })),
+            targetPolicy: {
+              browsers: webPolicy.targetBrowsers,
+              ...(webPolicy.minVersions ? { minVersions: webPolicy.minVersions } : {}),
+              ...(webPolicy.requireBaseline !== undefined ? { requireBaseline: webPolicy.requireBaseline } : {}),
+            },
+            observations,
+            recordEvidence: async (evInput) => {
+              const ev = await context.recordEvidence(evInput);
+              collectedArtifacts.push(ev);
+              return ev;
+            },
+            planned: true,
+          })
+        : null;
+      const webFeatureReason = 'No declared web feature IDs and target-browser policy were supplied';
+      const webFeatureResult: TestResult = {
+        ruleId: COMPAT_RULE_WEB_FEATURES,
+        ruleVersion: COMPAT_RULE_VERSION,
+        targetId: context.targetUrl,
+        outcome: 'not-tested',
+        evidenceIds: [],
+        reason: webFeatureReason,
+      };
+      const webFeatureCoverage: CoverageEntry = {
+        targetId: context.targetUrl,
+        ruleId: COMPAT_RULE_WEB_FEATURES,
+        environment: defaultEnvironments(context)[0]!,
+        planned: false,
+        outcome: 'not-tested',
+        reason: webFeatureReason,
+      };
+
       return {
         runId: context.runId,
-        results: [...out.results],
-        findings: [...out.findings],
-        coverage: [...out.coverage],
+        results: [...out.results, ...(webFeaturesOut?.results ?? [webFeatureResult])],
+        findings: [...out.findings, ...(webFeaturesOut?.findings ?? [])],
+        coverage: [...out.coverage, ...(webFeaturesOut?.coverage ?? [webFeatureCoverage])],
         artifacts: collectedArtifacts,
       };
     },

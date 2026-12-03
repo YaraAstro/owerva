@@ -82,7 +82,7 @@ async function checked(program, args, timeoutMs) {
   const result = await command(program, args, timeoutMs);
   if (result.code !== 0) {
     throw new Error(
-      `${program} ${args[0]} exited ${result.code}: ${result.stderr.trim()}`,
+      `${program} ${args[0]} exited ${result.code}: stderr=${result.stderr.trim().slice(-1200)} stdout=${result.stdout.trim().slice(-1200)}`,
     );
   }
   return result;

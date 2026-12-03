@@ -4,9 +4,36 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadConfigFromString } from '../packages/config/dist/index.js';
 import { runAudit, selectAllowedAuditors } from '../packages/core/dist/index.js';
+import { qualifyTechnicalSeoPartialLoad } from '../packages/core/dist/technical-seo-auditor.js';
 import { startFixtureServer } from '../fixtures/web/server.mjs';
 
 describe('technical SEO through the core runner', () => {
+  it('keeps fetched sitemap coverage while qualifying DOM findings after an incomplete load', () => {
+    const environment = { browser: 'chromium' as const, viewport: { width: 375, height: 812 } };
+    const qualified = qualifyTechnicalSeoPartialLoad({
+      results: [
+        { ruleId: 'OWERVA-DISC-STRUCTURED-DATA', ruleVersion: '1.0.0', targetId: 'https://example.test/', outcome: 'failed', evidenceIds: ['ev-1'], reason: 'Invalid JSON-LD' },
+        { ruleId: 'OWERVA-DISC-SITEMAP', ruleVersion: '1.0.0', targetId: 'https://example.test/', outcome: 'passed', evidenceIds: ['ev-1'] },
+      ],
+      coverage: [
+        { ruleId: 'OWERVA-DISC-STRUCTURED-DATA', targetId: 'https://example.test/', environment, planned: true, outcome: 'failed' },
+        { ruleId: 'OWERVA-DISC-SITEMAP', targetId: 'https://example.test/', environment, planned: true, outcome: 'passed' },
+      ],
+      findings: [{
+        observationId: 'obs-jsonld', ruleId: 'OWERVA-DISC-STRUCTURED-DATA', ruleVersion: '1.0.0',
+        targetId: 'https://example.test/', location: { url: 'https://example.test/' }, environment,
+        severity: 'medium', confidence: 'high', verification: 'verified', lifecycle: 'open',
+        evidenceIds: ['ev-1'], expected: 'Valid JSON-LD', actual: 'Invalid JSON-LD', remediation: 'Fix JSON-LD',
+      }],
+    });
+    expect(qualified.results[0]?.outcome).toBe('manual-review');
+    expect(qualified.coverage[0]?.outcome).toBe('manual-review');
+    expect(qualified.findings[0]?.verification).toBe('manual-review');
+    expect(qualified.findings[0]?.manualReviewReason).toContain('Full load event');
+    expect(qualified.results[1]?.outcome).toBe('passed');
+    expect(qualified.coverage[1]?.outcome).toBe('passed');
+  });
+
   it('evaluates rendered good and broken fixture pages from the navigation snapshot', async () => {
     const fixture = await startFixtureServer({ host: '127.0.0.1', port: 0 });
     const artifactsRoot = await mkdtemp(path.join(os.tmpdir(), 'owerva-seo-run-'));
