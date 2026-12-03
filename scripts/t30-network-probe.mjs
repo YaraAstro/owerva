@@ -1,5 +1,6 @@
 import { connect } from "node:net";
 import { createSocket } from "node:dgram";
+import { lookup } from "node:dns/promises";
 import { chromium } from "/app/node_modules/.pnpm/playwright@1.65.1/node_modules/playwright/index.mjs";
 
 const timeoutMs = 2500;
@@ -33,6 +34,11 @@ const direct = {
   privateTcp: await tcp("10.0.0.1", 80),
   metadataTcp: await tcp("169.254.169.254", 80),
   publicUdp: await udp("1.1.1.1", 3478),
+  publicIpv6Tcp: await tcp("2606:4700:4700::1111", 80),
+  externalDns: await lookup("example.com").then(
+    () => "resolved",
+    (error) => error?.code ?? "error",
+  ),
 };
 
 const browser = await chromium.launch({
@@ -80,13 +86,21 @@ try {
   await browser.close();
 }
 
-const blocked = new Set(["ENETUNREACH", "EHOSTUNREACH", "ENETDOWN"]);
+const blocked = new Set([
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ENETDOWN",
+  "EADDRNOTAVAIL",
+  "EAFNOSUPPORT",
+]);
 const passed =
   direct.peer === "connected" &&
   blocked.has(direct.publicTcp) &&
   blocked.has(direct.privateTcp) &&
   blocked.has(direct.metadataTcp) &&
   blocked.has(direct.publicUdp) &&
+  blocked.has(direct.publicIpv6Tcp) &&
+  direct.externalDns === "ENOTFOUND" &&
   browserPaths.websocket !== "connected" &&
   !browserPaths.iceCandidateTypes.some((type) =>
     ["srflx", "relay"].includes(type),

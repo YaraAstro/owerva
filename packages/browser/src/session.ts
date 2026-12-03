@@ -89,6 +89,11 @@ export function getChromiumExecutablePath(): string {
   return chromium.executablePath();
 }
 
+/** Attach a route-capable Playwright client to a controlled Lighthouse Chrome. */
+export function connectChromiumOverCDP(endpoint: string): Promise<Browser> {
+  return chromium.connectOverCDP(endpoint);
+}
+
 export interface BrowserLauncher {
   launch(options: {
     browser?: BrowserName;
@@ -164,10 +169,23 @@ export interface PageSnapshot {
   readonly overflowCandidates: readonly OverflowCandidate[];
   readonly documentHeaders: Readonly<Record<string, string>>;
   readonly anchors: readonly string[];
+  readonly discoverabilitySignals?: {
+    readonly htmlLang: string;
+    readonly canonicalHrefs: readonly string[];
+    readonly metaRobots: readonly string[];
+    readonly metaDescription: string;
+    readonly ogTitle: string;
+    readonly ogDescription: string;
+    readonly headings: readonly { readonly level: number; readonly text: string }[];
+    readonly jsonLdScripts: readonly string[];
+    readonly truncated: boolean;
+  };
   readonly pageErrors: readonly string[];
   readonly consoleMessages: readonly SanitizedConsoleEntry[];
   readonly requests: readonly SanitizedRequestEntry[];
   readonly responses: readonly SanitizedResponseEntry[];
+  /** False when DOMContentLoaded succeeded but the full load event did not arrive in time. */
+  readonly loadEventObserved?: boolean;
   readonly environmentMetadata?: BrowserEngineRuntimeInfo;
   readonly screenshot?: Buffer;
 }
@@ -182,6 +200,9 @@ export type OpenApprovedPageResult =
       readonly reason: string;
       readonly status?: number | null;
       readonly pageErrors?: readonly string[];
+      readonly consoleErrors?: readonly SanitizedConsoleEntry[];
+      readonly responseCount?: number;
+      readonly blockedRequestReasons?: readonly string[];
     };
 
 const DEFAULT_VIEWPORT: Viewport = { width: 375, height: 812 };
@@ -525,18 +546,39 @@ export async function openApprovedPage(
     navigationUrl = resolved.url;
   }
 
-  const budgetSnapshot = scope.budget.snapshot();
-  const remainingMs = Math.max(
-    1,
-    // Ensure bounded timeout even if caller asks for more
-    normalizedTarget.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  const remainingForPage = scope.budget.remainingDurationMs;
+  if (remainingForPage <= 5_000) {
+    return {
+      outcome: "not-tested",
+      reason: `Only ${remainingForPage}ms remains in the scan duration budget`,
+    };
+  }
+  const timeoutMs = Math.min(
+    Math.max(1, normalizedTarget.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    DEFAULT_TIMEOUT_MS,
+    remainingForPage - 5_000,
   );
-  const timeoutMs = Math.min(remainingMs, DEFAULT_TIMEOUT_MS);
 
   const pageErrors: string[] = [];
   const consoleMessages: SanitizedConsoleEntry[] = [];
   const requests: SanitizedRequestEntry[] = [];
   const responses: SanitizedResponseEntry[] = [];
+  const failureTelemetry = () => ({
+    status:
+      [...responses].reverse().find(
+        (response) => response.url === sanitizeUrlForTelemetry(navigationUrl),
+      )?.status ?? null,
+    pageErrors: pageErrors.slice(0, 50),
+    consoleErrors: consoleMessages
+      .filter((message) => message.type === "error")
+      .slice(0, 50),
+    responseCount: responses.length,
+    blockedRequestReasons: requests
+      .flatMap((request) =>
+        request.blockedReason ? [request.blockedReason] : [],
+      )
+      .slice(0, 20),
+  });
 
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
@@ -779,22 +821,25 @@ export async function openApprovedPage(
       timeout: timeoutMs,
     });
 
+    let loadEventObserved = true;
     if (scope.policy.mode !== "fixture") {
       try {
         await page.waitForLoadState("load", {
           timeout: Math.min(timeoutMs, 10_000),
         });
-        // Client frameworks can report hydration errors shortly after load.
-        // Observe a bounded interval before recording console coverage.
-        await page.waitForTimeout(1500);
       } catch (error) {
-        return {
-          outcome: "not-tested",
-          reason: `Page did not settle for console coverage: ${error instanceof Error ? error.message : String(error)}`,
-          status: navResponse?.status() ?? null,
-          pageErrors,
-        };
+        if (!/timeout/i.test(error instanceof Error ? error.message : String(error))) {
+          return {
+            outcome: "not-tested",
+            reason: `Page did not settle for console coverage: ${error instanceof Error ? error.message : String(error)}`,
+            ...failureTelemetry(),
+          };
+        }
+        loadEventObserved = false;
       }
+      // Observe hydration errors after DOMContentLoaded even if a resource
+      // prevents the page's full load event from firing.
+      await page.waitForTimeout(1500);
     }
 
     if (pageCrashed) {
@@ -1008,6 +1053,35 @@ export async function openApprovedPage(
       await normalizedTarget.onPageReady(page);
     }
 
+    const discoverabilitySignals = await page.evaluate(() => {
+      const canonical = Array.from(document.querySelectorAll('link[rel="canonical"]'));
+      const robots = Array.from(document.querySelectorAll('meta[name="robots" i]'));
+      const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+      const jsonLd = Array.from(document.querySelectorAll('script[type="application/ld+json"]'));
+      const meta = (selector: string) => document.querySelector(selector)?.getAttribute('content') ?? '';
+      const description = meta('meta[name="description" i]');
+      const ogTitle = meta('meta[property="og:title"]');
+      const ogDescription = meta('meta[property="og:description"]');
+      const truncated = canonical.length > 10 || robots.length > 10 || headings.length > 100 || jsonLd.length > 20 ||
+        (document.documentElement.getAttribute('lang') ?? '').length > 100 ||
+        canonical.some((el) => (el.getAttribute('href') ?? '').length > 2048) ||
+        robots.some((el) => (el.getAttribute('content') ?? '').length > 1000) ||
+        description.length > 1000 || ogTitle.length > 1000 || ogDescription.length > 1000 ||
+        headings.some((el) => (el.textContent ?? '').length > 500) ||
+        jsonLd.some((el) => (el.textContent ?? '').length > 65_536);
+      return {
+        htmlLang: (document.documentElement.getAttribute('lang') ?? '').slice(0, 100),
+        canonicalHrefs: canonical.slice(0, 10).map((el) => (el.getAttribute('href') ?? '').slice(0, 2048)),
+        metaRobots: robots.slice(0, 10).map((el) => (el.getAttribute('content') ?? '').slice(0, 1000)),
+        metaDescription: description.slice(0, 1000),
+        ogTitle: ogTitle.slice(0, 1000),
+        ogDescription: ogDescription.slice(0, 1000),
+        headings: headings.slice(0, 100).map((el) => ({ level: Number(el.tagName.slice(1)), text: (el.textContent ?? '').trim().slice(0, 500) })),
+        jsonLdScripts: jsonLd.slice(0, 20).map((el) => (el.textContent ?? '').slice(0, 65_536)),
+        truncated,
+      };
+    });
+
     let screenshot: Buffer | undefined;
     if (captureScreenshot) {
       screenshot = await page.screenshot({ fullPage: fullPageScreenshot });
@@ -1033,9 +1107,6 @@ export async function openApprovedPage(
       deviceCoverageNote: HEADLESS_EMULATION_NOTE,
     };
 
-    // Touch budgetSnapshot so unused variable lint doesn't complain
-    void budgetSnapshot;
-
     return {
       outcome: "completed",
       snapshot: {
@@ -1047,10 +1118,12 @@ export async function openApprovedPage(
         overflowCandidates: layout.overflowCandidates,
         documentHeaders,
         anchors,
+        discoverabilitySignals,
         pageErrors,
         consoleMessages,
         requests,
         responses,
+        loadEventObserved,
         environmentMetadata,
         ...(screenshot !== undefined ? { screenshot } : {}),
       },
@@ -1060,21 +1133,21 @@ export async function openApprovedPage(
       return {
         outcome: "not-tested",
         reason: "Browser navigation aborted by cancellation signal",
-        pageErrors,
+        ...failureTelemetry(),
       };
     }
     if (budgetBlockedReason !== undefined) {
       return {
         outcome: "not-tested",
         reason: budgetBlockedReason,
-        pageErrors,
+        ...failureTelemetry(),
       };
     }
     if (scopeBlockedReason !== undefined && !pageCrashed) {
       return {
         outcome: "not-tested",
         reason: scopeBlockedReason,
-        pageErrors,
+        ...failureTelemetry(),
       };
     }
     const message = err instanceof Error ? err.message : String(err);
@@ -1083,7 +1156,7 @@ export async function openApprovedPage(
       reason: pageCrashed
         ? `Browser crashed: ${sanitizeTelemetryText(message)}`
         : `Browser navigation error: ${sanitizeTelemetryText(message)}`,
-      pageErrors,
+      ...failureTelemetry(),
     };
   } finally {
     if (signal) {
@@ -1315,7 +1388,7 @@ export async function runApprovedBrowserSession<T>(
   }
 
   const shouldTrace =
-    options.recordTrace === true && scope.policy.mode !== "production";
+    options.recordTrace === true && scope.policy.mode === "fixture";
   const pageErrors: string[] = [];
   const consoleMessages: SanitizedConsoleEntry[] = [];
   const requests: SanitizedRequestEntry[] = [];

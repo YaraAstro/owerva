@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { JourneyDefinition } from "./journey.js";
 
 export const SCHEMA_VERSION = 1 as const;
 
@@ -10,6 +11,7 @@ export const AuditorName = z.enum([
   "responsive",
   "security",
   "discoverability",
+  "technical-seo",
   "compatibility",
   "experience",
   "visual",
@@ -88,6 +90,8 @@ export const TargetConfig = z
   .object({
     baseUrl: HttpUrl,
     allowedPaths: z.array(PathPrefix).min(1).optional(),
+    routes: z.array(PathPrefix).max(100).optional(),
+    includeSitemap: z.boolean().optional(),
   })
   .strict();
 export type TargetConfig = z.infer<typeof TargetConfig>;
@@ -125,6 +129,7 @@ export const AuditConfig = z
     browsers: z.array(BrowserName).min(1),
     viewports: z.array(Viewport).min(1),
     auditors: z.array(AuditorName).min(1),
+    journeys: z.array(JourneyDefinition).max(3).optional(),
     evidence: EvidenceConfig,
   })
   .strict();

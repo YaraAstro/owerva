@@ -60,6 +60,10 @@ export class BudgetTracker {
     return Math.max(0, this.limits.maxBytes - this.bytesUsed);
   }
 
+  get remainingDurationMs(): number {
+    return Math.max(0, this.limits.maxDurationMs - (this.nowFn() - this.startedAtMs));
+  }
+
   cancel(reason: string): void {
     if (!this.controller.signal.aborted) {
       this.cancelReason = reason;
@@ -105,7 +109,6 @@ export class BudgetTracker {
     }
     if (this.pagesUsed + 1 > this.limits.maxPages) {
       const reason = `Page budget exhausted (${this.pagesUsed}/${this.limits.maxPages})`;
-      this.cancel(reason);
       return { allowed: false, reason, outcome: "not-tested" };
     }
 

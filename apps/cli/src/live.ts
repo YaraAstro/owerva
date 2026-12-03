@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadConfigFile } from "@owerva/config";
 import { ConfigValidationError, WorkerBroker } from "@owerva/core";
-import { ApprovalRecord, AuditResult, AuditRun } from "@owerva/schema";
+import { ApprovalRecord, AuditResult, AuditRun, VisualBaseline } from "@owerva/schema";
 import { evaluateApproval } from "@owerva/scope";
 
 const BROKER_IMAGE = "localhost/owerva-egress-broker:local";
@@ -40,26 +40,80 @@ async function podman(
   });
 }
 
-export async function runLiveScan(configFile: string, approvalFile: string) {
+export async function runLiveScan(configFile: string, approvalFile: string, baselineFile?: string, baselineImageFile?: string) {
   const resolvedConfig = await loadConfigFile(configFile);
   const config = resolvedConfig.config;
   const approval = ApprovalRecord.parse(
     JSON.parse(await readFile(approvalFile, "utf8")),
   );
   const target = new URL(config.target.baseUrl);
+  if (Boolean(baselineFile) !== Boolean(baselineImageFile))
+    throw new ConfigValidationError('Both --visual-baseline and --visual-image are required together');
+  if (baselineFile && !config.auditors.includes('visual'))
+    throw new ConfigValidationError('Visual baseline requires the visual auditor');
+  const visualBaseline = baselineFile && baselineImageFile
+    ? {
+        metadata: VisualBaseline.parse(JSON.parse(await readFile(baselineFile, 'utf8'))),
+        image: await readFile(baselineImageFile),
+      }
+    : undefined;
+  if (visualBaseline) {
+    const metadata = visualBaseline.metadata;
+    if (metadata.approval.status !== 'approved' || metadata.autoPromoted !== false ||
+        metadata.target !== target.toString() || metadata.ruleVersion !== '1.0.0' ||
+        metadata.browser !== config.browsers[0] ||
+        metadata.viewport.width !== config.viewports[0]?.width ||
+        metadata.viewport.height !== config.viewports[0]?.height ||
+        createHash('sha256').update(visualBaseline.image).digest('hex') !== metadata.captureHash)
+      throw new ConfigValidationError('Approved visual baseline does not match target, first environment, rule version, or image hash');
+  }
+  if (config.auditors.includes('visual') && (config.browsers.length !== 1 || config.viewports.length !== 1))
+    throw new ConfigValidationError('Live visual capture requires exactly one engine and one viewport');
+  const matrixRequested =
+    config.browsers.length > 1 ||
+    config.browsers.some((browser) => browser !== "chromium") ||
+    config.viewports.length > 2;
+  const matrixAllowedAuditors = new Set(["navigation", "responsive", "compatibility"]);
+  const matrixMode =
+    matrixRequested &&
+    config.profile === "standard" &&
+    config.browsers.length <= 3 &&
+    new Set(config.browsers).size === config.browsers.length &&
+    config.viewports.length <= 3 &&
+    config.auditors.every((auditor) => matrixAllowedAuditors.has(auditor)) &&
+    (config.journeys?.length ?? 0) === 0 &&
+    (config.target.routes?.length ?? 0) === 0 &&
+    !config.target.includeSitemap;
+  if (matrixRequested && !matrixMode)
+    throw new ConfigValidationError(
+      "Live browser matrix requires the standard profile, <=3 distinct engines, <=3 viewports, navigation/responsive/compatibility auditors only, and no journeys, supplied routes, or sitemap",
+    );
+  const performanceRequested = config.auditors.includes("performance");
+  const maxRequests = matrixMode ? 600 : performanceRequested ? 300 : 100;
+  const maxBytes = matrixMode ? 50_000_000 : performanceRequested ? 20_000_000 : 10_000_000;
+  const maxPages = matrixMode ? 1 : 3;
+  const maxDepth = matrixMode ? 0 : 2;
+  const maxDurationMs = matrixMode ? 600_000 : 180_000;
   if (
     config.scope.mode !== "staging" ||
     target.protocol !== "https:" ||
-    config.scope.maxPages > 3 ||
-    config.scope.maxDepth > 2 ||
-    config.scope.maxRequests > 100 ||
-    config.scope.maxBytes > 10_000_000 ||
-    config.scope.maxDurationMs > 90_000 ||
-    config.browsers.some((browser) => browser !== "chromium") ||
-    config.viewports.length > 2
+    config.scope.maxPages > maxPages ||
+    config.scope.maxDepth > maxDepth ||
+    config.scope.maxRequests > maxRequests ||
+    config.scope.maxBytes > maxBytes ||
+    (config.target.routes?.length ?? 0) > (matrixMode ? 0 : 3) ||
+    config.scope.maxDurationMs > maxDurationMs ||
+    (!matrixMode && config.browsers.some((browser) => browser !== "chromium")) ||
+    config.viewports.length > (matrixMode ? 3 : 2) ||
+    (config.journeys?.length ?? 0) > 2 ||
+    (config.journeys?.some((journey) => journey.steps.length > 12) ?? false)
   )
     throw new ConfigValidationError(
-      "Live passive scan requires HTTPS staging, Chromium, <=3 pages, depth <=2, <=100 requests, <=10 MB, <=90 seconds, and <=2 viewports",
+      `Live passive scan requires HTTPS staging, <=${maxPages} pages, <=${matrixMode ? 0 : 3} supplied routes, depth <=${maxDepth}, <=${maxRequests} requests, <=${maxBytes / 1_000_000} MB, <=${maxDurationMs / 1_000} seconds, and <=${matrixMode ? 3 : 2} viewports`,
+    );
+  if ((config.journeys?.length ?? 0) > 0 && !config.auditors.includes("experience"))
+    throw new ConfigValidationError(
+      "Live journeys require the experience auditor in config.auditors",
     );
 
   const check = evaluateApproval({
@@ -114,11 +168,14 @@ export async function runLiveScan(configFile: string, approvalFile: string) {
       JSON.stringify({
         job,
         liveApproval: approval,
+        ...(visualBaseline ? { visualBaseline: visualBaseline.metadata } : {}),
         tokenSha256: createHash("sha256").update(token).digest("hex"),
       }),
       { mode: 0o600 },
     );
     await writeFile(path.join(jobDir, "token"), token, { mode: 0o600 });
+    if (visualBaseline)
+      await writeFile(path.join(jobDir, 'visual-baseline.png'), visualBaseline.image, { mode: 0o600 });
     await podman(["network", "create", "--internal", internalNet]);
     internalCreated = true;
     await podman(["network", "create", externalNet]);

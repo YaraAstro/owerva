@@ -124,10 +124,12 @@ These results establish a working passive browser/broker path and tested network
 | Private `10.0.0.1:80` TCP         | `ENETUNREACH`                           |
 | Metadata `169.254.169.254:80` TCP | `ENETUNREACH`                           |
 | Public `1.1.1.1:3478` UDP         | `ENETUNREACH`                           |
+| Public `2606:4700:4700::1111:80` IPv6 TCP | `ENETUNREACH`                 |
+| External `example.com` DNS lookup | `ENOTFOUND`                            |
 | Chromium WebSocket to public IP   | `blocked`                               |
 | Chromium WebRTC STUN              | No server-reflexive or relay candidates |
 
-The script passed twice on the local rootless Podman machine. Both production `pnpm deploy --prod` bundle commands also completed locally; the browser bundle contained the pinned Playwright module and built worker entrypoint expected by the image. The Linux CI workflow is configured to build the images and run the same check; that job has not yet executed remotely. A broker regression test now changes DNS from a public address to a metadata address between two same-origin requests and confirms that the second request is denied before transport. These observations cover the probed destinations and channels, not every possible browser or kernel escape. The separate `scan-live` path already persists its manifest, results, ledger, and screenshot outside temporary worker scratch; the older one-job Compose reference still does not persist them.
+The script passed again on 2026-12-02 after adding external DNS and IPv6 checks. Both production `pnpm deploy --prod` bundle commands also completed locally; the browser bundle contained the pinned Playwright module and built worker entrypoint expected by the image. The Linux CI workflow is configured to build the images and run the same check; that job has not yet executed remotely. A broker regression test changes DNS from a public address to a metadata address between two same-origin requests and confirms that the second request is denied before transport. These observations cover the probed destinations and channels, not every possible browser or kernel escape. The separate `scan-live` path already persists its manifest, results, ledger, and screenshot outside temporary worker scratch; the older one-job Compose reference still does not persist them.
 
 ## Combined Podman Compose deployment (2026-12-02)
 
@@ -135,4 +137,16 @@ The script passed twice on the local rootless Podman machine. Both production `p
 
 The broker had exactly two networks: `egress_net` and `untrusted_exec_net`. The effective browser-worker service had only `untrusted_exec_net`, and `podman network inspect` marked that network internal. A raw Node TCP connection from the browser image to public `1.1.1.1:80` failed. The approved Chromium browser job completed with `worker.browser.navigation: passed` against the owner's `/contact` staging page. A subsequent `podman ps -a` and network listing found no project containers or networks. The temporary registration and token directory was removed. The verifier retains no persistent worker evidence; `scan-live` provides that separately.
 
-This closes the earlier **combined Compose runtime** gap. The remote Linux CI run, deployed DNS-rebinding test, and remaining browser side channels are still open T30 checks.
+This closes the earlier **combined Compose runtime** gap. The remote Linux CI run and remaining browser side channels are still open T30 checks.
+
+## Deployed DNS rebinding probe (2026-12-02)
+
+`node scripts/verify-t30-dns-rebinding.mjs artifacts/validation-contact-config-2026-12-02.json artifacts/validation-owner-approval-refresh-2026-12-02.json` passed on the rootless Podman machine with the same valid, one-hour passive owner approval. It creates an internal worker network and outward broker network, launches the production broker and browser images, and runs a controlled UDP DNS fixture on the outward network. For this lab, both networks disable Podman's built-in DNS so the broker's normal `dns.lookup` resolves through the fixture; the browser worker reaches the broker by its internal IP. The broker's `/etc/resolv.conf` was checked to point at the fixture. Temporary containers, networks, registration, and token were removed afterward.
+
+The fixture returned a public IPv4 address for the approved staging hostname on the first query, then `169.254.169.254` on the second. Its log showed both queries. The first broker request returned HTTP `200` with upstream `200`; after the DNS answer changed, the second returned HTTP `403` with `Address '169.254.169.254' (link-local) is forbidden in 'staging' mode`. This verifies re-resolution and denial in a deployed broker, with its normal pinned transport and actual Podman networking. It does not prove every possible DNS cache, mixed-record, or network escape case.
+
+An earlier version of the probe left Podman's built-in DNS enabled. The fixture received no queries and both requests returned `200`; that run was invalid as a rebinding test and prompted the explicit DNS-routing assertion. A transient public upstream `socket hang up` occurred in a separate diagnostic run; the final passing run received upstream `200` before the rebind.
+
+## Lighthouse Chrome in the read-only worker (2026-12-03)
+
+The separately launched Lighthouse Chrome initially failed to create its dynamic debugging port under the read-only worker filesystem. A direct `about:blank` Chromium probe reproduced a crashpad error with the image's default home. Setting `HOME=/tmp`, `XDG_CONFIG_HOME=/tmp/.config`, and `XDG_CACHE_HOME=/tmp/.cache` inside the existing 256 MB writable tmpfs allowed the same isolated Chromium command to complete. The browser-worker Containerfile now sets those paths. A contained one-page Lighthouse run subsequently saved a raw LHR through the broker with 123 requests, no blocked Chrome requests, and no budget cancellation. The LHR's 35 network entries used the approved origin. This verifies the observed Chrome startup and brokered routing path; it does not replace the separate T30 raw-socket and side-channel probes.

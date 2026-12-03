@@ -18,17 +18,23 @@ import {
   createPerformanceAuditor,
   createResponsiveAuditor,
   createSecurityAuditor,
+  createVisualAuditor,
 } from './native-auditors.js';
 import { createNavigationAuditor } from './navigation-auditor.js';
+import { createExperienceAuditor } from './experience-auditor.js';
+import { createTechnicalSeoAuditor } from './technical-seo-auditor.js';
 
 export const AUDITOR_ALLOWLIST: Readonly<Record<string, () => Auditor>> = {
   navigation: createNavigationAuditor,
   responsive: createResponsiveAuditor,
   security: createSecurityAuditor,
   discoverability: createDiscoverabilityAuditor,
+  'technical-seo': createTechnicalSeoAuditor,
   compatibility: createCompatibilityAuditor,
   accessibility: createAccessibilityAuditor,
   performance: createPerformanceAuditor,
+  experience: createExperienceAuditor,
+  visual: createVisualAuditor,
 };
 
 export function selectAllowedAuditors(requested: readonly string[]): Auditor[] {

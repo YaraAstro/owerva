@@ -286,21 +286,29 @@ export async function evaluateCompatibility(
   const consoleFailed = observations.filter(
     (o) => countConsoleFailures(o.snapshot) > 0,
   );
+  const incompleteLoad = observations.filter(
+    (o) => o.snapshot.loadEventObserved === false,
+  );
   if (consoleFailed.length === 0) {
+    const incompleteReason =
+      'Full load event was not observed on every page; later console or page errors may be missing';
     results.push({
       ruleId: COMPAT_RULE_CONSOLE_FAILURE,
       ruleVersion: COMPAT_RULE_VERSION,
       targetId,
-      outcome: 'passed',
+      outcome: incompleteLoad.length > 0 ? 'not-tested' : 'passed',
       evidenceIds: allObsEvidenceIds,
+      ...(incompleteLoad.length > 0 ? { reason: incompleteReason } : {}),
     });
     for (const obs of observations) {
+      const incomplete = obs.snapshot.loadEventObserved === false;
       coverage.push({
         targetId: obs.targetId,
         ruleId: COMPAT_RULE_CONSOLE_FAILURE,
         environment: obs.environment,
         planned,
-        outcome: 'passed',
+        outcome: incomplete ? 'not-tested' : 'passed',
+        ...(incomplete ? { reason: incompleteReason } : {}),
       });
     }
   } else {
@@ -340,8 +348,16 @@ export async function evaluateCompatibility(
         ruleId: COMPAT_RULE_CONSOLE_FAILURE,
         environment: obs.environment,
         planned,
-        outcome: hasErr ? outcome : 'passed',
-        ...(hasErr ? { reason } : {}),
+        outcome: hasErr
+          ? outcome
+          : obs.snapshot.loadEventObserved === false
+            ? 'not-tested'
+            : 'passed',
+        ...(hasErr
+          ? { reason }
+          : obs.snapshot.loadEventObserved === false
+            ? { reason: 'Full load event was not observed; later errors may be missing' }
+            : {}),
       });
     }
     findings.push({
@@ -394,20 +410,25 @@ export async function evaluateCompatibility(
   }
 
   if (renderingDiffReasons.length === 0) {
+    const incompleteReason =
+      'Full load event was not observed on every page; final layout may differ';
     results.push({
       ruleId: COMPAT_RULE_RENDERING_ADVISORY,
       ruleVersion: COMPAT_RULE_VERSION,
       targetId,
-      outcome: 'passed',
+      outcome: incompleteLoad.length > 0 ? 'not-tested' : 'passed',
       evidenceIds: allObsEvidenceIds,
+      ...(incompleteLoad.length > 0 ? { reason: incompleteReason } : {}),
     });
     for (const obs of observations) {
+      const incomplete = obs.snapshot.loadEventObserved === false;
       coverage.push({
         targetId: obs.targetId,
         ruleId: COMPAT_RULE_RENDERING_ADVISORY,
         environment: obs.environment,
         planned,
-        outcome: 'passed',
+        outcome: incomplete ? 'not-tested' : 'passed',
+        ...(incomplete ? { reason: incompleteReason } : {}),
       });
     }
   } else {

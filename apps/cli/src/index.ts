@@ -7,6 +7,7 @@ import {
   loadConfigFromString,
   type ResolvedConfig,
 } from "@owerva/config";
+import { approveBaseline, computeCaptureHash, rejectBaseline } from "@owerva/auditor-visual";
 import {
   ConfigValidationError,
   EXIT_CODES,
@@ -20,7 +21,7 @@ import {
   formatHtmlReport,
   type ReportFormat,
 } from "@owerva/reporters";
-import { AuditResult, AuditRun } from "@owerva/schema";
+import { AuditResult, AuditRun, VisualBaseline } from "@owerva/schema";
 
 const APPROVED_FIXTURE_ORIGINS = new Set([
   "http://127.0.0.1:4173",
@@ -199,21 +200,53 @@ program
   );
 
 program
+  .command("visual-baseline-review")
+  .description("Explicitly approve or reject a captured visual baseline candidate")
+  .argument("<candidate>", "Candidate baseline JSON from visual scan evidence")
+  .requiredOption("--image <file>", "Candidate PNG from the same scan")
+  .requiredOption("--decision <decision>", "approve or reject")
+  .requiredOption("--actor <name>", "Person making the baseline decision")
+  .requiredOption("--reason <text>", "Reason for the decision")
+  .requiredOption("--output <file>", "New reviewed baseline JSON file")
+  .action(async (candidate: string, opts: { image: string; decision: string; actor: string; reason: string; output: string }) => {
+    try {
+      if (opts.decision !== 'approve' && opts.decision !== 'reject')
+        throw new ConfigValidationError('Decision must be approve or reject');
+      const baseline = VisualBaseline.parse(JSON.parse(await readFile(candidate, 'utf8')));
+      const image = await readFile(opts.image);
+      if (computeCaptureHash(image) !== baseline.captureHash)
+        throw new ConfigValidationError('Candidate PNG hash does not match baseline metadata');
+      if (baseline.approval.status !== 'pending')
+        throw new ConfigValidationError('Only a pending candidate can be reviewed');
+      const reviewed = opts.decision === 'approve'
+        ? approveBaseline({ baseline, actor: opts.actor, reason: opts.reason })
+        : rejectBaseline({ baseline, actor: opts.actor, reason: opts.reason });
+      await writeFile(opts.output, `${JSON.stringify(reviewed, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+      process.stdout.write(`${JSON.stringify({ status: reviewed.approval.status, baselineId: reviewed.baselineId, output: path.resolve(opts.output), captureHash: reviewed.captureHash }, null, 2)}\n`);
+    } catch (err) {
+      process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = EXIT_CODES.INVALID_CONFIG;
+    }
+  });
+
+program
   .command("scan-live")
   .description("Run a bounded passive staging audit in isolated Podman workers")
   .requiredOption("--config <file>", "Validated staging audit config")
   .requiredOption("--approval <file>", "Current written ApprovalRecord JSON")
+  .option("--visual-baseline <file>", "Explicitly approved visual baseline JSON")
+  .option("--visual-image <file>", "PNG referenced by the approved visual baseline")
   .option(
     "-f, --format <format>",
     "Output format (json, text, or html)",
     "json",
   )
   .action(
-    async (opts: { config: string; approval: string; format: string }) => {
+    async (opts: { config: string; approval: string; format: string; visualBaseline?: string; visualImage?: string }) => {
       try {
         const format = parseFormat(opts.format);
         const { runLiveScan } = await import("./live.js");
-        const output = await runLiveScan(opts.config, opts.approval);
+        const output = await runLiveScan(opts.config, opts.approval, opts.visualBaseline, opts.visualImage);
         process.stdout.write(
           `${formatAuditReport(
             {

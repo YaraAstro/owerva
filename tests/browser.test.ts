@@ -34,6 +34,98 @@ async function makeTempArtifactsDir() {
 }
 
 describe("browser session, crawler integration, and failure handling", () => {
+  it("keeps a DOM snapshot when a slow resource delays the full load event", async () => {
+    const resolved = loadConfigFromString(JSON.stringify({
+      version: 1,
+      profile: "quick",
+      target: { baseUrl: "https://staging.example.com/" },
+      scope: {
+        mode: "staging",
+        allowedOrigins: ["https://staging.example.com"],
+        maxRequests: 10,
+        maxBytes: 100000,
+      },
+    }), { format: "json" });
+    const policy = createScopePolicy(resolved.config, {
+      allowNonFixtureModes: true,
+    })!;
+    const budget = new BudgetTracker(resolved.config.scope);
+    const result = await openApprovedPage(
+      { url: "https://staging.example.com/", timeoutMs: 300 },
+      {
+        policy,
+        budget,
+        brokerFetch: async (request) => {
+          if (request.url.pathname === "/slow.png") {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            return { status: 200, headers: { "content-type": "image/png" }, body: Buffer.alloc(0) };
+          }
+          return {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+            body: Buffer.from('<!doctype html><title>Partial load</title><h1>Rendered</h1><img src="/slow.png">'),
+          };
+        },
+      },
+    );
+    expect(result.outcome).toBe("completed");
+    if (result.outcome === "completed") {
+      expect(result.snapshot.status).toBe(200);
+      expect(result.snapshot.title).toBe("Partial load");
+      expect(result.snapshot.loadEventObserved).toBe(false);
+    }
+  }, 10_000);
+
+  it("retains bounded console and response evidence when DOMContentLoaded times out", async () => {
+    const resolved = loadConfigFromString(
+      JSON.stringify({
+        version: 1,
+        profile: "quick",
+        target: { baseUrl: "https://staging.example.com/" },
+        scope: {
+          mode: "staging",
+          allowedOrigins: ["https://staging.example.com"],
+          maxRequests: 10,
+          maxBytes: 100000,
+        },
+      }),
+      { format: "json" },
+    );
+    const policy = createScopePolicy(resolved.config, {
+      allowNonFixtureModes: true,
+    })!;
+    const budget = new BudgetTracker(resolved.config.scope);
+    const result = await openApprovedPage(
+      { url: "https://staging.example.com/", timeoutMs: 300 },
+      {
+        policy,
+        budget,
+        brokerFetch: async (request) => {
+          if (request.url.pathname === "/slow.js") {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            return { status: 200, headers: { "content-type": "text/javascript" }, body: Buffer.from("") };
+          }
+          return {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+            body: Buffer.from(
+              '<!doctype html><title>Slow DOM</title><script>console.error("preload error")</script><script src="/slow.js"></script>',
+            ),
+          };
+        },
+      },
+    );
+    expect(result.outcome).toBe("scanner-error");
+    if (result.outcome !== "completed") {
+      expect(result.reason).toMatch(/timeout/i);
+      expect(result.status).toBe(200);
+      expect(result.responseCount).toBeGreaterThan(0);
+      expect(result.consoleErrors).toEqual(
+        expect.arrayContaining([{ type: "error", text: "preload error" }]),
+      );
+    }
+  }, 10_000);
+
   it("uses the current clock for a brokered staging page", async () => {
     const resolved = loadConfigFromString(
       JSON.stringify({

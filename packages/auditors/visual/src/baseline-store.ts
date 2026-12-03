@@ -20,6 +20,7 @@ export interface CreatePendingBaselineInput {
   readonly state: string;
   readonly browser: BrowserName;
   readonly browserVersion: string;
+  readonly ruleVersion?: string;
   readonly viewport: Viewport;
   readonly scale?: number;
   readonly locale?: string;
@@ -46,6 +47,7 @@ export function createPendingBaseline(
     state: input.state,
     browser: input.browser,
     browserVersion: input.browserVersion,
+    ruleVersion: input.ruleVersion ?? '1.0.0',
     viewport: input.viewport,
     scale: input.scale ?? 1,
     environment: {

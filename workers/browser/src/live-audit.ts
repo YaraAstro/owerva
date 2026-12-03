@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { loadConfigFromString } from "@owerva/config";
 import { runAudit, selectAllowedAuditors } from "@owerva/core";
-import { ApprovalRecord, WorkerJobPayload } from "@owerva/schema";
+import { ApprovalRecord, VisualBaseline, WorkerJobPayload } from "@owerva/schema";
 import type { PinnedTransport } from "@owerva/scope";
 import { createBrokerTransport } from "./index.js";
 
@@ -10,7 +10,12 @@ const PASSIVE_AUDITORS = new Set([
   "responsive",
   "security",
   "discoverability",
+  "technical-seo",
   "compatibility",
+  "experience",
+  "accessibility",
+  "performance",
+  "visual",
 ]);
 
 /** Runs the full passive audit inside the network-isolated browser container. */
@@ -41,6 +46,12 @@ export async function runLiveAuditJob() {
     throw new Error("Live approval does not match job snapshot");
 
   const token = (await readFile(tokenPath, "utf8")).trim();
+  const visualBaseline = registration.visualBaseline
+    ? {
+        metadata: VisualBaseline.parse(registration.visualBaseline),
+        image: await readFile('/run/owerva/visual-baseline.png'),
+      }
+    : undefined;
   const brokerFetch = createBrokerTransport(brokerUrl, job.jobId, token);
   const transport: PinnedTransport = (request) =>
     brokerFetch({
@@ -62,6 +73,7 @@ export async function runLiveAuditJob() {
     artifactsRoot,
     transport,
     brokerFetch,
+    ...(visualBaseline ? { visualBaseline } : {}),
     auditors: selectAllowedAuditors(
       config.config.auditors.filter((name) => PASSIVE_AUDITORS.has(name)),
     ),

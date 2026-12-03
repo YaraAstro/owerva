@@ -75,6 +75,25 @@ describe('findings fingerprints, comparisons, policy, and reporters', () => {
     expect(computeFindingFingerprint(f1)).not.toBe(computeFindingFingerprint(f3));
   });
 
+  it('does not label findings as new when live run configurations differ', () => {
+    const baseline: AuditResult = {
+      runId: 'run-base', results: [], findings: [], coverage: [], artifacts: [],
+    };
+    const latest: AuditResult = {
+      runId: 'run-latest', results: [], findings: [makeFinding()], coverage: [], artifacts: [],
+    };
+    const comparison = compareRuns({
+      baseline,
+      latest,
+      baselineMeta: { runId: baseline.runId, configDigest: 'a'.repeat(64) },
+      latestMeta: { runId: latest.runId, configDigest: 'b'.repeat(64) },
+    });
+    expect(comparison.comparable).toBe(false);
+    expect(comparison.counts.new).toBe(0);
+    expect(comparison.counts.incomparable).toBe(1);
+    expect(comparison.items[0]?.category).toBe('incomparable');
+  });
+
   it('resolves findings only when matching rule ran and passed; marks vanished findings incomparable on scanner error', () => {
     const fOverflow = makeFinding();
     const fpOverflow = computeFindingFingerprint(fOverflow);

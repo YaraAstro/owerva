@@ -212,6 +212,9 @@ importers:
 
   apps/cli:
     dependencies:
+      '@owerva/auditor-visual':
+        specifier: workspace:*
+        version: link:../../packages/auditors/visual
       '@owerva/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -260,6 +263,9 @@ importers:
 
   packages/adapters/lighthouse:
     dependencies:
+      '@owerva/browser':
+        specifier: workspace:*
+        version: link:../../browser
       '@owerva/schema':
         specifier: workspace:*
         version: link:../../schema
@@ -444,12 +450,18 @@ importers:
       '@owerva/auditor-discoverability':
         specifier: workspace:*
         version: link:../auditors/discoverability
+      '@owerva/auditor-experience':
+        specifier: workspace:*
+        version: link:../auditors/experience
       '@owerva/auditor-responsive':
         specifier: workspace:*
         version: link:../auditors/responsive
       '@owerva/auditor-security':
         specifier: workspace:*
         version: link:../auditors/security
+      '@owerva/auditor-visual':
+        specifier: workspace:*
+        version: link:../auditors/visual
       '@owerva/browser':
         specifier: workspace:*
         version: link:../browser

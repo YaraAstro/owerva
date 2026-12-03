@@ -138,6 +138,13 @@ describe('T23 Step 1: extended responsive rules with two fixture variants each',
               });
               const geometry = await collectResponsiveGeometry(page, {
                 settleMs: 120,
+                ...(routePath === '/resp-cls-bad'
+                  ? {
+                      afterBaseline: () => page.evaluate(() => {
+                        (window as unknown as { owervaTriggerLayoutShift: () => void }).owervaTriggerLayoutShift();
+                      }),
+                    }
+                  : {}),
               });
               const shot = await page.screenshot({ animations: 'disabled' });
               return { geometry, shot };
@@ -260,6 +267,19 @@ describe('T23 Step 2: extended discoverability rules', () => {
     });
     expect(goodOut.results.every((r) => r.outcome === 'passed')).toBe(true);
     expect(goodOut.findings).toHaveLength(0);
+    const graphOut = evaluateExtendedDiscoverability({
+      runId: 'run-disc-graph',
+      targetId: `${fixture.origin}/disc-good`,
+      environment: env,
+      signals: {
+        ...goodSession.value,
+        jsonLdScripts: ['{"@context":"https://schema.org","@graph":[{"@type":"WebSite"}]}'],
+      },
+      robotsTxtBody,
+      sitemapXmlBody,
+      evidenceIds: [ev.id],
+    });
+    expect(graphOut.results.find((result) => result.ruleId === RULE_DISC_STRUCTURED_DATA)?.outcome).toBe('passed');
 
     // Bad variant: missing canonical, skipped heading, missing metadata, invalid JSON-LD
     const badSession = await runApprovedBrowserSession(

@@ -39,6 +39,7 @@ export interface ConstrainedFetchOptions {
   readonly category?: RequestCategory;
   readonly method?: string;
   readonly headers?: Record<string, string>;
+  readonly maxResponseBytes?: number;
   readonly body?: Buffer | string;
   readonly followRedirects?: boolean;
   readonly maxRedirects?: number;
@@ -428,7 +429,10 @@ export async function constrainedFetch(
         headers,
         ...(body !== undefined && redirectsFollowed === 0 ? { body } : {}),
         signal: budget.signal,
-        maxResponseBytes: budget.remainingBytes,
+        maxResponseBytes: Math.min(
+          budget.remainingBytes,
+          options.maxResponseBytes ?? budget.remainingBytes,
+        ),
       });
     } catch (err) {
       return {
