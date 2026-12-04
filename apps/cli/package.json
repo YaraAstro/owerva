@@ -20,6 +20,7 @@
     "@owerva/config": "workspace:*",
     "@owerva/core": "workspace:*",
     "@owerva/auditor-visual": "workspace:*",
+    "@owerva/adapter-zap": "workspace:*",
     "@owerva/findings": "workspace:*",
     "@owerva/policy": "workspace:*",
     "@owerva/reporters": "workspace:*",

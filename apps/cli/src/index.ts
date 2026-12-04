@@ -246,6 +246,23 @@ program
   });
 
 program
+  .command("scan-zap-passive")
+  .description("Capture approved staging GET responses through the broker and scan the recording in network-none ZAP")
+  .requiredOption("--config <file>", "Validated bounded staging audit config")
+  .requiredOption("--approval <file>", "Current written ApprovalRecord JSON")
+  .action(async (opts: { config: string; approval: string }) => {
+    try {
+      const { runPassiveZapScan } = await import("./zap-passive.js");
+      const output = await runPassiveZapScan(opts.config, opts.approval);
+      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+      if (output.result.outcome !== "completed") process.exitCode = 1;
+    } catch (err) {
+      process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = err instanceof ConfigValidationError ? EXIT_CODES.INVALID_CONFIG : 1;
+    }
+  });
+
+program
   .command("scan-live")
   .description("Run a bounded passive staging audit in isolated Podman workers")
   .requiredOption("--config <file>", "Validated staging audit config")

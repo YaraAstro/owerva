@@ -1,8 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { runBrowserWorkerJob } from "./index.js";
 import { runLiveAuditJob } from "./live-audit.js";
+import { runHarCaptureFromEnvironment } from "./capture-har.js";
 
-if (process.env.OWERA_LIVE_AUDIT === "1") {
+if (process.env.OWERA_CAPTURE_HAR === "1") {
+  void runHarCaptureFromEnvironment()
+    .then((output) => process.stdout.write(`${JSON.stringify(output)}\n`))
+    .catch((error: unknown) => {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
+    });
+} else if (process.env.OWERA_LIVE_AUDIT === "1") {
   void runLiveAuditJob()
     .then((output) => {
       process.stdout.write(

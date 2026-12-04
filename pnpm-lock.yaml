@@ -212,6 +212,9 @@ importers:
 
   apps/cli:
     dependencies:
+      '@owerva/adapter-zap':
+        specifier: workspace:*
+        version: link:../../packages/adapters/zap
       '@owerva/auditor-visual':
         specifier: workspace:*
         version: link:../../packages/auditors/visual

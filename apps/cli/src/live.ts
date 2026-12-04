@@ -10,7 +10,7 @@ import { evaluateApproval } from "@owerva/scope";
 const BROKER_IMAGE = "localhost/owerva-egress-broker:local";
 const BROWSER_IMAGE = "localhost/owerva-browser-worker:local";
 
-async function podman(
+export async function podman(
   args: string[],
   allowNonzero = false,
   signal?: AbortSignal,
