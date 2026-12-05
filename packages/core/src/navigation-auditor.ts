@@ -111,6 +111,9 @@ export function createNavigationAuditor(): Auditor {
             consoleErrors: snapshot.consoleMessages
               .filter((message) => message.type === 'error')
               .slice(0, 50),
+            scanPolicyBlockedRequestsCount: snapshot.requests.filter(
+              (request) => request.blockedReason !== undefined,
+            ).length,
             requestsCount: snapshot.requests.length,
             responsesCount: snapshot.responses.length,
           }),

@@ -182,6 +182,33 @@ describe("browser session, crawler integration, and failure handling", () => {
     }
   }, 15_000);
 
+  it("separates scan-policy resource aborts from page console errors", async () => {
+    const origin = "https://staging.example.com";
+    const config = loadConfigFromString(JSON.stringify({
+      version: 1,
+      profile: "quick",
+      target: { baseUrl: `${origin}/` },
+      scope: { mode: "staging", allowedOrigins: [origin], maxRequests: 10,
+        maxBytes: 100000, maxDurationMs: 30000 },
+    }), { format: "json" });
+    const result = await openApprovedPage(`${origin}/`, {
+      policy: createScopePolicy(config.config, { allowNonFixtureModes: true }),
+      budget: new BudgetTracker(config.config.scope),
+      brokerFetch: async () => ({
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+        body: Buffer.from('<!doctype html><title>Blocked resource probe</title><img src="https://out-of-scope.example.test/logo.png">'),
+      }),
+    });
+    expect(result.outcome).toBe("completed");
+    if (result.outcome === "completed") {
+      expect(result.snapshot.requests.some((request) => request.blockedReason)).toBe(true);
+      expect(result.snapshot.consoleMessages.some((message) =>
+        message.type === "error" && message.source === "scan-policy")).toBe(true);
+      expect(result.snapshot.pageErrors).toEqual([]);
+    }
+  }, 15_000);
+
   it("opens an approved fixture page at 375x812 with chromiumSandbox, reads title, viewport, and optional screenshot", async () => {
     const fixture = await startFixtureServer({ host: "127.0.0.1", port: 0 });
     cleanups.push(fixture.close);

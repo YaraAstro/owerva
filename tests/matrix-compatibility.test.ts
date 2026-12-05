@@ -386,4 +386,49 @@ describe('browser matrix, partial engine failure, and compatibility auditor', ()
       out.findings.every((f) => f.verification === 'manual-review'),
     ).toBe(true);
   });
+
+  it('marks scan-policy resource aborts as incomplete coverage while retaining real page errors', async () => {
+    const targetId = 'https://staging.example.com/admin';
+    const snapshot: PageSnapshot = {
+      requestedUrl: targetId, finalUrl: targetId, status: 200,
+      title: 'Admin login',
+      viewport: { width: 375, height: 812, clientWidth: 375,
+        scrollWidth: 375, scrollHeight: 812 },
+      overflowCandidates: [], documentHeaders: {}, anchors: [], pageErrors: [],
+      consoleMessages: [{ type: 'error',
+        text: 'Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector',
+        source: 'scan-policy' }],
+      requests: [{ url: 'https://outside.example.test/image.png', method: 'GET',
+        resourceType: 'image', isNavigation: false, blockedReason: 'Origin outside scope' }],
+      responses: [], loadEventObserved: true,
+    };
+    const recordEvidence = async (input: { kind: 'metrics' | 'network-log';
+      mime: string; content: Buffer | string; source: string; sourceVersion: string }) => ({
+      id: 'ev-scan-policy', kind: input.kind, mime: input.mime,
+      sha256: 'a'.repeat(64), bytes: Buffer.byteLength(input.content),
+      relativeKey: 'evidence/scan-policy.json', createdAt: new Date().toISOString(),
+      source: input.source, sourceVersion: input.sourceVersion,
+    });
+    const observation = { targetId, finalUrl: targetId,
+      environment: { browser: 'chromium' as const, viewport: { width: 375, height: 812 } },
+      evidenceIds: ['ev-nav'], snapshot };
+    const blockedOnly = await evaluateCompatibility({
+      runId: 'scan-policy-only', targetId, observations: [observation], recordEvidence,
+    });
+    expect(blockedOnly.results.find((result) =>
+      result.ruleId === COMPAT_RULE_CONSOLE_FAILURE)?.outcome).toBe('not-tested');
+    expect(blockedOnly.findings.find((finding) =>
+      finding.ruleId === COMPAT_RULE_CONSOLE_FAILURE)).toBeUndefined();
+
+    const withRealError = await evaluateCompatibility({
+      runId: 'scan-policy-and-page-error', targetId,
+      observations: [{ ...observation, snapshot: {
+        ...snapshot, pageErrors: ['real application exception'],
+      } }], recordEvidence,
+    });
+    expect(withRealError.results.find((result) =>
+      result.ruleId === COMPAT_RULE_CONSOLE_FAILURE)?.outcome).toBe('failed');
+    expect(withRealError.findings.find((finding) =>
+      finding.ruleId === COMPAT_RULE_CONSOLE_FAILURE)).toBeDefined();
+  });
 });

@@ -124,6 +124,8 @@ export type BrokerFetch = (request: {
 export interface SanitizedConsoleEntry {
   readonly type: string;
   readonly text: string;
+  /** Browser message caused by this scan's own blocked request, not page code. */
+  readonly source?: "scan-policy";
 }
 
 export interface SanitizedRequestEntry {
@@ -586,6 +588,7 @@ export async function openApprovedPage(
   let pageCrashed = false;
   let budgetBlockedReason: string | undefined;
   let scopeBlockedReason: string | undefined;
+  let scanBlockedRequestCount = 0;
 
   const onAbort = () => {
     void context?.close().catch(() => {});
@@ -646,6 +649,7 @@ export async function openApprovedPage(
       const isNav = req.isNavigationRequest();
 
       if (signal?.aborted || scope.budget.cancelled) {
+        scanBlockedRequestCount += 1;
         requests.push({
           url: sanitizeUrlForTelemetry(reqUrl),
           method: req.method(),
@@ -659,6 +663,7 @@ export async function openApprovedPage(
 
       const policyDecision = evaluateScopePolicy(scope.policy, reqUrl);
       if (!policyDecision.allowed) {
+        scanBlockedRequestCount += 1;
         scopeBlockedReason ??= policyDecision.reason;
         requests.push({
           url: sanitizeUrlForTelemetry(reqUrl),
@@ -679,6 +684,14 @@ export async function openApprovedPage(
           resolver,
           (reason) => {
             scopeBlockedReason ??= reason;
+            scanBlockedRequestCount += 1;
+            requests.push({
+              url: sanitizeUrlForTelemetry(reqUrl),
+              method: req.method(),
+              resourceType: req.resourceType(),
+              isNavigation: isNav,
+              blockedReason: sanitizeTelemetryText(reason),
+            });
           },
           scope.transport,
           scope.brokerFetch,
@@ -793,9 +806,14 @@ export async function openApprovedPage(
     });
 
     page.on("console", (msg) => {
+      const text = sanitizeTelemetryText(msg.text());
+      const scanPolicyError = scope.policy?.mode !== "fixture" &&
+        msg.type() === "error" && scanBlockedRequestCount > 0 &&
+        /^Failed to load resource: net::ERR_BLOCKED_BY_CLIENT(?:\.Inspector)?$/.test(text);
       consoleMessages.push({
         type: msg.type(),
-        text: sanitizeTelemetryText(msg.text()),
+        text,
+        ...(scanPolicyError ? { source: "scan-policy" as const } : {}),
       });
     });
 
