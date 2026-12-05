@@ -42,6 +42,7 @@ export function createBrokerTransport(
           url: request.url.toString(),
           method: request.method,
           headers: request.headers,
+          ...(request.body ? { bodyBase64: request.body.toString("base64") } : {}),
         }),
       );
       const connection = http.request(

@@ -2,8 +2,13 @@ import { readFile } from "node:fs/promises";
 import { runBrowserWorkerJob } from "./index.js";
 import { runLiveAuditJob } from "./live-audit.js";
 import { runHarCaptureFromEnvironment } from "./capture-har.js";
+import { runAuthReadJob } from "./auth-read.js";
 
-if (process.env.OWERA_CAPTURE_HAR === "1") {
+if (process.env.OWERA_AUTH_READ === "1") {
+  void runAuthReadJob()
+    .then(output => process.stdout.write(`${JSON.stringify(output)}\n`))
+    .catch(() => { process.stderr.write("Authenticated read worker failed\n"); process.exitCode = 1; });
+} else if (process.env.OWERA_CAPTURE_HAR === "1") {
   void runHarCaptureFromEnvironment()
     .then((output) => process.stdout.write(`${JSON.stringify(output)}\n`))
     .catch((error: unknown) => {

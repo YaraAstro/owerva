@@ -109,6 +109,8 @@ export interface BrowserSessionScope {
   readonly resolver?: DnsResolver;
   readonly transport?: PinnedTransport;
   readonly brokerFetch?: BrokerFetch;
+  /** Only for a separately approved authenticated-read browser job. */
+  readonly allowAuthLogin?: boolean;
   readonly chromiumSandbox?: boolean;
   readonly browserLauncher?: BrowserLauncher;
 }
@@ -117,6 +119,7 @@ export type BrokerFetch = (request: {
   readonly url: URL;
   readonly method: string;
   readonly headers: Record<string, string>;
+  readonly body?: Buffer;
   readonly signal: AbortSignal;
   readonly maxResponseBytes: number;
 }) => Promise<TransportResponse>;
@@ -283,12 +286,20 @@ export async function fulfillPinnedBrowserRoute(
   onBlock: (reason: string) => void,
   transport?: PinnedTransport,
   brokerFetch?: BrokerFetch,
+  allowAuthLogin = false,
 ): Promise<void> {
   const request = route.request();
   const method = request.method();
-  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+  const url = new URL(request.url());
+  const isAuthLogin = method === "POST" && allowAuthLogin && Boolean(brokerFetch) &&
+    url.protocol === "https:" && url.hostname.endsWith(".supabase.co") &&
+    url.pathname === "/auth/v1/token" && url.searchParams.size === 1 &&
+    url.searchParams.get("grant_type") === "password";
+  const requestBody = isAuthLogin ? request.postDataBuffer() : null;
+  if ((method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && !isAuthLogin) ||
+      (isAuthLogin && (!requestBody || requestBody.length > 4_096))) {
     onBlock(
-      `Browser request method '${method}' is unavailable in passive live scans`,
+      `Browser request method '${method}' is unavailable for this live scan`,
     );
     await route.abort("blockedbyclient").catch(() => {});
     return;
@@ -322,6 +333,7 @@ export async function fulfillPinnedBrowserRoute(
         url: decision.url,
         method,
         headers,
+        ...(requestBody ? { body: requestBody } : {}),
         signal: budget.signal,
         maxResponseBytes: budget.remainingBytes,
       });
@@ -1213,6 +1225,7 @@ export type ApprovedBrowserSessionResult<T> =
       readonly outcome: "not-tested" | "scanner-error";
       readonly reason: string;
       readonly pageErrors?: readonly string[];
+      readonly interceptedRequests?: number;
     };
 
 async function attachScopeRouteHandler(
@@ -1226,8 +1239,11 @@ async function attachScopeRouteHandler(
   onBudgetBlock: (reason: string) => void,
   transport?: PinnedTransport,
   brokerFetch?: BrokerFetch,
+  allowAuthLogin = false,
+  onIntercept?: () => void,
 ): Promise<void> {
   await context.route("**/*", async (route) => {
+    onIntercept?.();
     const req = route.request();
     const reqUrl = req.url();
     const isNav = req.isNavigationRequest();
@@ -1267,6 +1283,7 @@ async function attachScopeRouteHandler(
         onScopeBlock,
         transport,
         brokerFetch,
+        allowAuthLogin,
       );
       return;
     }
@@ -1417,6 +1434,7 @@ export async function runApprovedBrowserSession<T>(
   let budgetBlockedReason: string | undefined;
   let scopeBlockedReason: string | undefined;
   let traceBuffer: Buffer | undefined;
+  let interceptedRequests = 0;
 
   const onAbort = () => {
     void context?.close().catch(() => {});
@@ -1492,6 +1510,8 @@ export async function runApprovedBrowserSession<T>(
       },
       scope.transport,
       scope.brokerFetch,
+      scope.allowAuthLogin,
+      () => { interceptedRequests += 1; },
     );
 
     const page = await context.newPage();
@@ -1536,6 +1556,7 @@ export async function runApprovedBrowserSession<T>(
         outcome: "not-tested",
         reason: "Browser session aborted by cancellation signal",
         pageErrors,
+        interceptedRequests,
       };
     }
     if (budgetBlockedReason !== undefined) {
@@ -1543,6 +1564,7 @@ export async function runApprovedBrowserSession<T>(
         outcome: "not-tested",
         reason: budgetBlockedReason,
         pageErrors,
+        interceptedRequests,
       };
     }
     if (scopeBlockedReason !== undefined && !pageCrashed) {
@@ -1550,6 +1572,7 @@ export async function runApprovedBrowserSession<T>(
         outcome: "not-tested",
         reason: scopeBlockedReason,
         pageErrors,
+        interceptedRequests,
       };
     }
     const message = err instanceof Error ? err.message : String(err);
@@ -1559,6 +1582,7 @@ export async function runApprovedBrowserSession<T>(
         ? `Browser crashed: ${sanitizeTelemetryText(message)}`
         : `Browser session error: ${sanitizeTelemetryText(message)}`,
       pageErrors,
+      interceptedRequests,
     };
   } finally {
     if (signal) {

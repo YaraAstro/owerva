@@ -17,6 +17,7 @@ import {
 } from "@owerva/scope";
 
 const MAX_API_BYTES = 64 * 1024;
+const MAX_AUTH_BODY_BYTES = 4 * 1024;
 const MAX_REQUEST_HEADERS = 32;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const HOP_HEADERS =
@@ -102,6 +103,48 @@ function parseRegistration(input: unknown): BrokerRegistration {
   return { job, tokenSha256: raw.tokenSha256, liveApproval };
 }
 
+function readApprovedAuthBody(
+  input: Record<string, unknown>,
+  headers: Record<string, string>,
+  target: URL,
+  job: Job,
+): Buffer | undefined {
+  if (input.method !== "POST") {
+    if (input.bodyBase64 !== undefined) throw new Error("Unexpected broker request body");
+    return undefined;
+  }
+  if (
+    job.requestedMode !== "authenticated-read" ||
+    job.deeperScanningEnabled !== true ||
+    !job.requestedTestAccountRef ||
+    target.protocol !== "https:" ||
+    !target.hostname.endsWith(".supabase.co") ||
+    target.pathname !== "/auth/v1/token" ||
+    target.searchParams.size !== 1 ||
+    target.searchParams.get("grant_type") !== "password" ||
+    !Object.entries(headers).some(([name, value]) =>
+      name.toLowerCase() === "content-type" && /^application\/json(?:;|$)/i.test(value)) ||
+    typeof input.bodyBase64 !== "string" ||
+    input.bodyBase64.length > Math.ceil(MAX_AUTH_BODY_BYTES * 4 / 3) + 4 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(input.bodyBase64)
+  ) throw new Error("Unapproved authentication request");
+  const body = Buffer.from(input.bodyBase64, "base64");
+  if (body.length > MAX_AUTH_BODY_BYTES ||
+      body.toString("base64") !== input.bodyBase64)
+    throw new Error("Invalid authentication request body");
+  let parsed: unknown;
+  try { parsed = JSON.parse(body.toString("utf8")); }
+  catch { throw new Error("Invalid authentication request body"); }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+    throw new Error("Invalid authentication request body");
+  const data = parsed as Record<string, unknown>;
+  if (Object.keys(data).sort().join(",") !== "email,password" ||
+      typeof data.email !== "string" || !data.email.includes("@") ||
+      typeof data.password !== "string" || data.password.length < 1)
+    throw new Error("Invalid authentication request body");
+  return body;
+}
+
 function authorizedToken(raw: string | undefined, digest: string): boolean {
   if (!raw || !/^Bearer [A-Za-z0-9_-]{32,256}$/.test(raw)) return false;
   const actual = createHash("sha256").update(raw.slice(7)).digest();
@@ -112,6 +155,7 @@ function authorizedToken(raw: string | undefined, digest: string): boolean {
 export function createEgressBroker(options: BrokerOptions): http.Server {
   const budgets = new Map<string, BudgetTracker>();
   const requestTimes = new Map<string, number[]>();
+  const authAttempts = new Set<string>();
   const server = http.createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/v1/fetch") {
       json(res, 404, { error: "Unknown broker endpoint" });
@@ -137,11 +181,12 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
         input.jobId !== job.jobId ||
         typeof input.url !== "string" ||
         input.url.length > 8192 ||
-        !["GET", "HEAD", "OPTIONS"].includes(String(input.method))
+        !["GET", "HEAD", "OPTIONS", "POST"].includes(String(input.method))
       )
         throw new Error("Unapproved broker request");
       const headers = safeHeaders(input.headers);
       if (!headers) throw new Error("Invalid broker headers");
+      const requestBody = readApprovedAuthBody(input, headers, new URL(input.url), job);
       const policy = createScopePolicy(job.config, {
         allowNonFixtureModes: true,
       });
@@ -155,7 +200,7 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
         targetUrl: scope.normalized,
         environment: job.config.scope.mode,
         requestedMode: job.requestedMode,
-        requestedMethod: input.method as "GET" | "HEAD" | "OPTIONS",
+        requestedMethod: input.method as "GET" | "HEAD" | "OPTIONS" | "POST",
         requiresExternalEgress: job.config.scope.mode !== "fixture",
         deeperScanningEnabled: job.deeperScanningEnabled ?? false,
         ...(job.requestedTestAccountRef
@@ -174,7 +219,7 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
         targetUrl: scope.normalized,
         environment: job.config.scope.mode,
         requestedMode: job.requestedMode,
-        requestedMethod: input.method as "GET" | "HEAD" | "OPTIONS",
+        requestedMethod: input.method as "GET" | "HEAD" | "OPTIONS" | "POST",
         requiresExternalEgress: true,
         deeperScanningEnabled: job.deeperScanningEnabled ?? false,
         ...(job.requestedTestAccountRef
@@ -187,6 +232,10 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
       if (!snapshotApproval.allowed)
         throw new Error(`${snapshotApproval.code}: ${snapshotApproval.reason}`);
       const key = `${job.jobId}:${registration.tokenSha256}`;
+      if (requestBody) {
+        if (authAttempts.has(key)) throw new Error("Authentication attempt limit exceeded");
+        authAttempts.add(key);
+      }
       let budget = budgets.get(key);
       if (!budget) {
         budget = new BudgetTracker({
@@ -232,15 +281,23 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
         throw new Error("Request rate budget exceeded");
       recent.push(now);
       requestTimes.set(key, recent);
-      const result = await constrainedFetch(scope.normalized, {
+      const fetchOptions = {
         policy,
         budget,
         method: input.method as string,
         headers,
+        ...(requestBody ? { body: requestBody } : {}),
         followRedirects: false,
         ...(options.resolver ? { resolver: options.resolver } : {}),
         ...(options.transport ? { transport: options.transport } : {}),
-      });
+      };
+      let result = await constrainedFetch(scope.normalized, fetchOptions);
+      // A read-only asset may be reset by the remote server during a burst.
+      // Each attempt rechecks DNS/IP and consumes another request from the job budget.
+      if (input.method === "GET" && result.outcome === "scanner-error" &&
+          result.reason.startsWith("Transport error for ") && !budget.cancelled) {
+        result = await constrainedFetch(scope.normalized, fetchOptions);
+      }
       if (result.outcome !== "completed") {
         json(res, result.outcome === "not-tested" ? 403 : 502, {
           error: result.reason,
@@ -257,7 +314,7 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
             targetUrl: redirected,
             environment: job.config.scope.mode,
             requestedMode: job.requestedMode,
-            requestedMethod: input.method as "GET" | "HEAD" | "OPTIONS",
+            requestedMethod: input.method as "GET" | "HEAD" | "OPTIONS" | "POST",
             requiresExternalEgress: job.config.scope.mode !== "fixture",
             deeperScanningEnabled: job.deeperScanningEnabled ?? false,
             lookupLiveApproval: (id) =>

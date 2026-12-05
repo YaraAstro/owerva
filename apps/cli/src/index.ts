@@ -263,6 +263,28 @@ program
   });
 
 program
+  .command("scan-auth-read")
+  .description("Check approved staging admin paths with a contained read-only login")
+  .requiredOption("--config <file>", "Bounded staging config")
+  .requiredOption("--approval <file>", "Authenticated-read ApprovalRecord")
+  .requiredOption("--credential-file <file>", "Local JSON containing email and password; never put secrets on the command line")
+  .requiredOption("--account-ref <ref>", "Approved test account reference")
+  .requiredOption("--login-path <path>", "Login path")
+  .requiredOption("--protected-path <path...>", "One to three protected read-only paths")
+  .action(async (opts: { config: string; approval: string; credentialFile: string; accountRef: string; loginPath: string; protectedPath: string[] }) => {
+    try {
+      const { runAuthReadScan } = await import("./auth-read.js");
+      const result = await runAuthReadScan(opts.config, opts.approval, opts.credentialFile,
+        opts.accountRef, opts.loginPath, opts.protectedPath);
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      if (result.outcome !== "completed") process.exitCode = EXIT_CODES.INFRA_OR_INCOMPLETE;
+    } catch (err) {
+      process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = err instanceof ConfigValidationError ? EXIT_CODES.INVALID_CONFIG : EXIT_CODES.INFRA_OR_INCOMPLETE;
+    }
+  });
+
+program
   .command("scan-live")
   .description("Run a bounded passive staging audit in isolated Podman workers")
   .requiredOption("--config <file>", "Validated staging audit config")
