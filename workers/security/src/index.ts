@@ -35,6 +35,7 @@ export interface SecurityWorkerOptions {
   readonly zapProcessRunner?: RestrictedProcessRunner;
   readonly enableTestssl?: boolean;
   readonly testsslRuntime?: TestsslRuntimeKind;
+  readonly testsslProxyHostPort?: string;
   readonly testsslExecutableOverride?: string;
   readonly testsslProcessRunner?: RestrictedProcessRunner;
   readonly lookupLiveApproval?: (
@@ -198,6 +199,9 @@ export function createSecurityWorkerHandler(
             ceilings: ctx.job.ceilings,
             ...(workerOptions.testsslRuntime
               ? { runtime: workerOptions.testsslRuntime }
+              : {}),
+            ...(workerOptions.testsslProxyHostPort
+              ? { proxyHostPort: workerOptions.testsslProxyHostPort }
               : {}),
             ...(workerOptions.testsslExecutableOverride
               ? { executableOverride: workerOptions.testsslExecutableOverride }
