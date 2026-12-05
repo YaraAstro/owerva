@@ -12,6 +12,10 @@ Eight page resources were blocked by scan scope or transport policy. Chromium re
 
 Earlier anonymous direct GET checks of `/admin`, `/admin/dashboard`, `/admin/products`, and `/admin/orders` returned HTTP 307 to `/admin/login`. Those responses and this rendered page establish only anonymous routing behavior.
 
+## Browser sign-in observation
+
+The owner explicitly authorized use of the existing admin credential supplied in chat. In an ordinary browser session, the login form accepted it and opened `/admin`. The site displayed the protected studio overview and a Products navigation link. Selecting Products opened `/admin/products` and displayed its Products heading. Sign out returned to `/admin/login`. No form content or site data was changed. The password was not copied into this repository, an approval record, or a saved scan artifact. This browser observation was outside the contained worker and is not a completed T32 authorization matrix run.
+
 ## Remaining T32 validation
 
-The owner reported one admin role. Authenticated checks need a rotated disposable credential supplied outside chat, verified post-login route expectations, and a read-only scenario. Any synthetic write needs separate scope and cleanup approval. The password previously posted in chat was not used or stored in an approval record.
+The owner reported one admin role. Add a contained, read-only form-login journey with credential injection and no secret-bearing artifacts, then test expected admin and anonymous access to confirmed routes such as `/admin` and `/admin/products`. The browser observation establishes those routes, but not server-side authorization across roles, session expiry, or owner-specific data access. Any synthetic write needs separate scope and cleanup approval. Because the credential appeared in chat, the owner should rotate it after testing.
