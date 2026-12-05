@@ -98,7 +98,7 @@ export async function runAuthReadJob() {
   let authStep = "open-login";
   const authenticated = await runApprovedBrowserSession({
     run: async page => {
-      await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 20_000 });
+      await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
       authStep = "fill-email";
       await page.locator('input[type="email"]').fill(email);
       authStep = "fill-password";
@@ -122,6 +122,9 @@ export async function runAuthReadJob() {
     authenticated.reason.startsWith("Transport error") ? "transport" :
     authenticated.reason.startsWith("Duration budget exceeded") ? "duration-budget" :
     authenticated.reason.startsWith("Origin ") ? "scope" :
+    authenticated.reason.includes("net::ERR_NAME_NOT_RESOLVED") ? "browser-dns" :
+    authenticated.reason.includes("net::ERR_CONNECTION_RESET") ? "browser-connection-reset" :
+    authenticated.reason.includes("Timeout") ? "browser-timeout" :
     authenticated.outcome;
   if (authenticated.outcome !== "completed") return { outcome: authenticated.outcome, phase: "authenticated",
     step: authStep, interceptedRequests: authenticated.interceptedRequests,

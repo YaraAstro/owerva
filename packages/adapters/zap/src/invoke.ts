@@ -1093,6 +1093,7 @@ export interface RunTestsslAuditOptions {
   readonly runtime?: TestsslRuntimeKind;
   readonly executableOverride?: string;
   readonly networkName?: string;
+  readonly proxyHostPort?: string;
   readonly scratchRoot?: string;
   readonly resolver?: DnsResolver;
   readonly processRunner?: RestrictedProcessRunner;
@@ -1142,6 +1143,7 @@ export async function runTestsslAudit(
     runtime = "podman",
     executableOverride,
     networkName,
+    proxyHostPort,
     scratchRoot,
     resolver = defaultDnsResolver,
     processRunner = runRestrictedChildProcess,
@@ -1315,6 +1317,7 @@ export async function runTestsslAudit(
       jobId,
       scratchDir,
       ...(networkName ? { networkName } : {}),
+      ...(proxyHostPort ? { proxyHostPort } : {}),
       ceilings,
       targetHostPort: plan.targetHostPort,
     });

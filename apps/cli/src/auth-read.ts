@@ -14,7 +14,8 @@ export function projectAuthReadResult(output: Record<string, unknown>, accountRe
   if (output.outcome !== "completed") {
     const phases = ["anonymous", "authenticated"];
     const steps = ["open-login", "fill-email", "fill-password", "submit-login", "await-post-login", "read-protected"];
-    const categories = ["rate-limit", "transport", "duration-budget", "scope", "not-tested", "scanner-error"];
+    const categories = ["rate-limit", "transport", "duration-budget", "scope",
+      "browser-dns", "browser-connection-reset", "browser-timeout", "not-tested", "scanner-error"];
     return {
       outcome: output.outcome,
       phase: phases.includes(String(output.phase)) ? output.phase : "unknown",

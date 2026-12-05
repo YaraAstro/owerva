@@ -42,6 +42,8 @@ The invocation builder now accepts an optional proxy only when its address follo
 
 A separate TLS-only CONNECT broker module and entrypoint now exist. They check the current job approval and exact HTTPS authority, reject mixed private DNS answers, dial a validated numeric address, and cap concurrent/total connections, bytes, idle time, and job duration. Two synthetic socket tests pass for allowed tunneling and rejected authority/private DNS. The scanner dispatcher still does not create a private network or start this service, and no pinned-image or live target probe has passed. This is implementation progress, not completed TLS containment.
 
+The security worker can now forward a separately supplied job-local proxy address to `runTestsslAudit` and the invocation builder. This was typechecked with the adapter and worker builds. The dispatcher must supply that address only after creating a dedicated internal scanner network and TLS broker; the forwarding path itself is not a containment proof.
+
 ## T32 context
 
 The owner supplied an admin login URL. Anonymous GET requests to `/admin`, `/admin/dashboard`, `/admin/products`, and `/admin/orders` each returned HTTP 307 to `/admin/login`; the login page returned HTTP 200. These are anonymous observations only. Authenticated role behavior and disposable writes remain unverified. A password posted in chat was not used or saved; the owner was asked to rotate it and prepare a disposable test credential outside chat.
