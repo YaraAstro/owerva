@@ -368,6 +368,9 @@ export function buildZapInvocationSpec(options: {
       `--pids-limit=${ceilings.pidsLimit}`,
       `--network=${networkName}`,
       `--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=${ceilings.scratchLimitMb}m`,
+      // ZAP copies bundled add-ons into its home on first start. Keep the image
+      // read-only while giving that non-root process bounded ephemeral space.
+      "--tmpfs=/home/zap/.ZAP:rw,nosuid,nodev,size=512m,mode=1777",
       `--mount=type=bind,src=${resolvedScratch},dst=/zap/wrk`,
       PINNED_ZAP_TOOL.containerImage,
       "zap.sh",

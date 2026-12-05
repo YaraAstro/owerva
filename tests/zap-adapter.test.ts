@@ -137,7 +137,7 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
       ]);
       expect(await readFile(path.join(spec.cwd, "input.har"), "utf8")).toBe(har);
       await writeFile(path.join(spec.cwd, "zap-report.json"), JSON.stringify({
-        "@version": "2.16.1", site: [{ "@name": origin, alerts: [] }],
+        "@version": "2.17.1", site: [{ "@name": origin, alerts: [] }],
       }));
       return { exitCode: 0, signalCode: null, timedOut: false,
         cancelled: false, stdout: "", stderr: "" };
@@ -171,9 +171,9 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
   });
 
   it("pins tool versions and licenses and validates the official passive fixture example plan", async () => {
-    expect(PINNED_ZAP_TOOL.version).toBe("2.16.1");
+    expect(PINNED_ZAP_TOOL.version).toBe("2.17.1");
     expect(PINNED_ZAP_TOOL.containerImage).toBe(
-      "ghcr.io/zaproxy/zaproxy:2.16.1",
+      "ghcr.io/zaproxy/zaproxy:2.17.1",
     );
     expect(PINNED_ZAP_TOOL.license).toBe("Apache-2.0");
 
@@ -387,6 +387,7 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
       planResult: passivePlan,
     });
     expect(spec.args).toContain("--read-only");
+    expect(spec.args).toContain("--tmpfs=/home/zap/.ZAP:rw,nosuid,nodev,size=512m,mode=1777");
     expect(spec.args).toContain("--cap-drop=ALL");
     expect(spec.args).toContain("--security-opt=no-new-privileges:true");
     expect(spec.args).toContain(PINNED_ZAP_TOOL.containerImage);
@@ -542,7 +543,7 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
         reportJob.parameters.reportFile,
       );
       const syntheticZapReport = {
-        "@version": "2.16.1",
+        "@version": "2.17.1",
         "@generated": new Date().toISOString(),
         site: [
           {

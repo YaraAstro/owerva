@@ -1,12 +1,14 @@
 # T31 contained passive ZAP validation, 2026-12-04
 
+**Historical run:** the initial result used the former 2.16.1 pin. The owner requested ZAP 2.17.1 on 2026-12-05; its completed follow-up validation appears below.
+
 ## Scope and authorization
 
 The site owner requested passive validation of `https://elandrofurntiture.netlify.app/` in this chat. The one-hour local record `artifacts/t31-passive-zap-approval.json` cites `CHAT-2026-12-02-ELANDRO-PASSIVE`, permits GET only, one page, five requests, 2 MB, 120 seconds, and uses the temporary owner staging decision while independent review is pending. The config is `artifacts/t31-passive-zap-config.json`. No authenticated action or active scan was authorized for this run.
 
 ## Implemented path
 
-`scan-zap-passive` launches a rootless internal-network browser worker and a broker with the only external network attachment. The worker records approved GET responses into a bounded HAR, and the CLI verifies its SHA-256 and entry/byte counts. The broker and temporary networks are removed before ZAP starts. ZAP then imports the recording with `--network=none`, no host socket, a read-only root, non-root UID, limited memory, CPU, PIDs, scratch space, and time. Active scanning is omitted and reported as not tested. The command now checks that all three local images are cached before starting the capture.
+`scan-zap-passive` launches a rootless internal-network browser worker and a broker with the only external network attachment. The worker records approved GET responses into a bounded HAR, and the CLI verifies its SHA-256 and entry/byte counts. The broker and temporary networks are removed before ZAP starts. ZAP then imports the recording with `--network=none`, no host socket, a read-only root, non-root UID, limited memory, CPU, PIDs, scratch space, and time. Active scanning is omitted from this command and remains outside its coverage. The command checks that all three local images are cached before starting the capture.
 
 ## Evidence and outcome
 
@@ -18,9 +20,19 @@ The site owner requested passive validation of `https://elandrofurntiture.netlif
 - After timeout, Podman had no remaining scan containers or `ow_zap_` networks. The raw HAR was removed with the temporary scratch directory.
 - A repeat with the updated CLI stopped at image preflight with exit 2 and `Required contained worker image is not cached`, before another target request.
 
-## Remaining T31 work
+## Work remaining after the initial run
 
 Pull the pinned ZAP image, rerun the same bounded command with a fresh approval record, inspect the generated report and evidence, and verify import/passive-scan behavior in the actual pinned image. Then decide separately how the optional TLS scanner can run through a contained network path; the existing testssl adapter remains fixture-tested only. Active scanning still requires its own authorization and containment validation.
+
+## Follow-up with owner-requested ZAP 2.17.1, 2026-12-05
+
+The owner requested the 2.17.1 image. Its official GHCR tag was verified and pulled into rootless Podman; the local amd64 image digest was `sha256:5ca82326d46caeb263d64ace43af453219ba1c86375017d079b315680e24e2d7`. The adapter metadata, notice, and pin test now use 2.17.1. The focused adapter build and eight tests passed.
+
+The first 2.17.1 attempt captured one GET but ZAP exited before analysis because its home path was not writable under the read-only container. A network-none probe showed that ZAP needed writable ephemeral home space. A 512 MB tmpfs at `/home/zap/.ZAP`, with the image still read-only and UID 1000, allowed ZAP to initialize under the 1 GB container memory cap. The invocation now supplies that bounded mount.
+
+The repeat `scan-zap-passive` run completed and saved `artifacts/zap-passive-46ef53f938.json`. It recorded one brokered GET (103,013 bytes, HAR SHA-256 `1a6434637b4a59c6f3aaf1da0f153c7e27a78618e3f957c44fdc5eda20c038b7`), removed the broker and temporary networks, then imported the HAR with ZAP under `--network=none`. The report identifies ZAP 2.17.1 and contains two normalized automated alerts: `OWERVA-ZAP-10038` (missing CSP header, medium) and `OWERVA-ZAP-10050` (retrieved from cache, informational). Both are **unverified scanner observations**; no exploitability claim follows. The one saved sanitized network-log evidence item has a matching SHA-256 (`c3999d24b7b908a9f01ef2e6953aef055f9948569bf15f1106fe72f22425799a`). The report did not contain the credential previously shared in chat. `cleanupCompleted` was true; no `ow_zap_` networks or `owerva-zap` containers remained.
+
+This closes the bounded live passive ZAP validation. It does not validate active scanning, authenticated ZAP coverage, or optional testssl.sh TLS diagnostics. Those paths remain separate gates.
 
 ## T32 context
 
