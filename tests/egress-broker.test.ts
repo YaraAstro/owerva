@@ -234,6 +234,7 @@ describe("T30 egress broker boundary", () => {
         expect(request.method).toBe("POST");
         expect(JSON.parse(String(request.body))).toEqual({
           email: "admin@example.test", password: "fixture-only-secret",
+          gotrue_meta_security: {},
         });
         return { status: 200, headers: { "content-type": "application/json" },
           body: Buffer.from('{"access_token":"fixture-token"}') };
@@ -246,6 +247,7 @@ describe("T30 egress broker boundary", () => {
     const endpoint = `http://127.0.0.1:${bound.port}/v1/fetch`;
     const bodyBase64 = Buffer.from(JSON.stringify({
       email: "admin@example.test", password: "fixture-only-secret",
+      gotrue_meta_security: {},
     })).toString("base64");
     const send = (url: string, body = bodyBase64) => fetch(endpoint, {
       method: "POST", headers: { authorization: `Bearer ${record.token}`,
@@ -254,6 +256,9 @@ describe("T30 egress broker boundary", () => {
         headers: { "content-type": "application/json" }, bodyBase64: body }),
     });
     expect((await send("https://project.supabase.co/rest/v1/store_admins")).status).toBe(403);
+    expect((await send("https://project.supabase.co/auth/v1/token?grant_type=password",
+      Buffer.from(JSON.stringify({ email: "admin@example.test", password: "fixture-only-secret",
+        gotrue_meta_security: { captcha_token: "unapproved" } })).toString("base64"))).status).toBe(403);
     const transport = createBrokerTransport(endpoint, record.job.jobId, record.token);
     const first = await transport({
       url: new URL("https://project.supabase.co/auth/v1/token?grant_type=password"),

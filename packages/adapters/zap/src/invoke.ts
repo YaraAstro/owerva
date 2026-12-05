@@ -422,6 +422,8 @@ export function buildTestsslInvocationSpec(options: {
   readonly networkName?: string;
   readonly ceilings: WorkerResourceCeilings;
   readonly targetHostPort: string;
+  /** Job-local TLS CONNECT broker address; never an arbitrary external proxy. */
+  readonly proxyHostPort?: string;
 }): TestsslInvocationSpec {
   const {
     runtime,
@@ -432,7 +434,13 @@ export function buildTestsslInvocationSpec(options: {
     networkName = "untrusted_exec_net",
     ceilings,
     targetHostPort,
+    proxyHostPort,
   } = options;
+
+  if (proxyHostPort !== undefined &&
+      (runtime === "testssl-local" ||
+       !/^owerva-tls-broker-[a-z0-9-]{1,32}:8444$/.test(proxyHostPort)))
+    throw new Error("testssl proxy must be a job-local TLS broker on port 8444");
 
   const executable = resolveScannerExecutable(runtime, executableOverride);
   const resolvedScratch = path.resolve(scratchDir);
@@ -467,6 +475,7 @@ export function buildTestsslInvocationSpec(options: {
       PINNED_TESTSSL_TOOL.containerImage,
       "--quiet",
       "--warnings=batch",
+      ...(proxyHostPort ? ["--proxy", proxyHostPort] : []),
       "--jsonfile-pretty",
       `/scratch/${reportFileName}`,
       targetHostPort,

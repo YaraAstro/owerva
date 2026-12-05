@@ -93,34 +93,11 @@ export async function runAuthReadJob() {
   } catch {
     return { outcome: "not-tested", phase: "anonymous", reason: "Brokered anonymous check did not complete" };
   }
+  if (anonymous.some(check => !check.redirectedToLogin))
+    return { outcome: "not-tested", phase: "anonymous", reason: "Anonymous access differed from expected redirect" };
   let authStep = "open-login";
-  const authNetwork: { method: string; status?: number; failure?: string }[] = [];
-  const attemptedMethods: { method: string; origin: string; path: string }[] = [];
-  const failedResources: { origin: string; path: string; failure: string }[] = [];
   const authenticated = await runApprovedBrowserSession({
     run: async page => {
-      page.on("request", request => {
-        if (!["POST", "OPTIONS"].includes(request.method())) return;
-        try {
-          const url = new URL(request.url());
-          attemptedMethods.push({ method: request.method(), origin: url.origin, path: url.pathname });
-        } catch { /* ignore malformed browser URL */ }
-      });
-      const isAuthEndpoint = (raw: string) => {
-        try { const url = new URL(raw); return url.hostname.endsWith(".supabase.co") && url.pathname === "/auth/v1/token"; }
-        catch { return false; }
-      };
-      page.on("response", response => {
-        if (isAuthEndpoint(response.url())) authNetwork.push({ method: response.request().method(), status: response.status() });
-      });
-      page.on("requestfailed", request => {
-        if (isAuthEndpoint(request.url())) authNetwork.push({ method: request.method(), failure: request.failure()?.errorText ?? "failed" });
-        if (failedResources.length < 8) {
-          try { const url = new URL(request.url()); failedResources.push({ origin: url.origin,
-            path: url.pathname, failure: request.failure()?.errorText ?? "failed" }); }
-          catch { /* ignore malformed browser URL */ }
-        }
-      });
       await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 20_000 });
       authStep = "fill-email";
       await page.locator('input[type="email"]').fill(email);
@@ -140,11 +117,15 @@ export async function runAuthReadJob() {
       return checks;
     },
   }, scope, scope.budget.signal);
+  const failureCategory = authenticated.outcome === "completed" ? undefined :
+    authenticated.reason.startsWith("Request rate budget exceeded") ? "rate-limit" :
+    authenticated.reason.startsWith("Transport error") ? "transport" :
+    authenticated.reason.startsWith("Duration budget exceeded") ? "duration-budget" :
+    authenticated.reason.startsWith("Origin ") ? "scope" :
+    authenticated.outcome;
   if (authenticated.outcome !== "completed") return { outcome: authenticated.outcome, phase: "authenticated",
     step: authStep, interceptedRequests: authenticated.interceptedRequests,
-    authNetwork, attemptedMethods,
-    failedResources,
-    blockedReason: authenticated.reason.replace(/https?:\/\/\S+/g, "[url]").slice(0, 160),
+    failureCategory,
     pageErrorCount: authenticated.pageErrors?.length ?? 0,
     reason: "Authenticated journey did not complete" };
   const passed = anonymous.every(check => check.redirectedToLogin) &&

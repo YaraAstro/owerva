@@ -138,7 +138,13 @@ function readApprovedAuthBody(
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
     throw new Error("Invalid authentication request body");
   const data = parsed as Record<string, unknown>;
-  if (Object.keys(data).sort().join(",") !== "email,password" ||
+  const keys = Object.keys(data).sort().join(",");
+  const hasEmptyMeta = keys === "email,gotrue_meta_security,password" &&
+    typeof data.gotrue_meta_security === "object" &&
+    data.gotrue_meta_security !== null &&
+    !Array.isArray(data.gotrue_meta_security) &&
+    Object.keys(data.gotrue_meta_security).length === 0;
+  if ((keys !== "email,password" && !hasEmptyMeta) ||
       typeof data.email !== "string" || !data.email.includes("@") ||
       typeof data.password !== "string" || data.password.length < 1)
     throw new Error("Invalid authentication request body");

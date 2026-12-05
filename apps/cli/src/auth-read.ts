@@ -7,6 +7,50 @@ import { ApprovalRecord } from "@owerva/schema";
 import { evaluateApproval } from "@owerva/scope";
 import { podman } from "./live.js";
 
+/** Only approved, nonsecret fields are allowed across the worker output boundary. */
+export function projectAuthReadResult(output: Record<string, unknown>, accountRef: string, protectedPaths: string[]) {
+  if (!["completed", "not-tested", "scanner-error"].includes(String(output.outcome)))
+    throw new Error("Authenticated worker result malformed");
+  if (output.outcome !== "completed") {
+    const phases = ["anonymous", "authenticated"];
+    const steps = ["open-login", "fill-email", "fill-password", "submit-login", "await-post-login", "read-protected"];
+    const categories = ["rate-limit", "transport", "duration-budget", "scope", "not-tested", "scanner-error"];
+    return {
+      outcome: output.outcome,
+      phase: phases.includes(String(output.phase)) ? output.phase : "unknown",
+      step: steps.includes(String(output.step)) ? output.step : undefined,
+      failureCategory: categories.includes(String(output.failureCategory)) ? output.failureCategory : "unknown",
+      interceptedRequests: Number.isSafeInteger(output.interceptedRequests) &&
+        Number(output.interceptedRequests) >= 0 && Number(output.interceptedRequests) <= 1000
+        ? output.interceptedRequests : undefined,
+      reason: "Contained authenticated read check did not complete",
+    };
+  }
+  const parseChecks = (raw: unknown, kind: "anonymous" | "authenticated") => {
+    if (!Array.isArray(raw) || raw.length !== protectedPaths.length)
+      throw new Error("Authenticated worker access matrix malformed");
+    return raw.map((item, index) => {
+      if (!item || typeof item !== "object" || Array.isArray(item))
+        throw new Error("Authenticated worker access matrix malformed");
+      const check = item as Record<string, unknown>;
+      if (check.path !== protectedPaths[index] ||
+          (check.status !== null && (!Number.isInteger(check.status) || Number(check.status) < 100 || Number(check.status) > 599)))
+        throw new Error("Authenticated worker access matrix malformed");
+      const decision = kind === "anonymous" ? check.redirectedToLogin : check.remainedProtected;
+      if (decision !== true) throw new Error("Authenticated worker reported an incomplete access matrix");
+      return kind === "anonymous"
+        ? { path: protectedPaths[index], status: check.status, redirectedToLogin: true }
+        : { path: protectedPaths[index], status: check.status, remainedProtected: true };
+    });
+  };
+  const anonymous = parseChecks(output.anonymous, "anonymous");
+  const authenticated = parseChecks(output.authenticated, "authenticated");
+  if (anonymous.some(item => ![302, 303, 307, 308].includes(Number(item.status))) ||
+      authenticated.some(item => item.status !== 200))
+    throw new Error("Authenticated worker reported an incomplete access matrix");
+  return { outcome: "completed", accountRef, anonymous, authenticated };
+}
+
 export async function runAuthReadScan(
   configFile: string, approvalFile: string, credentialFile: string,
   accountRef: string, loginPath: string, protectedPaths: string[],
@@ -36,8 +80,23 @@ export async function runAuthReadScan(
     });
     if (!check.allowed) throw new ConfigValidationError(`${check.code}: ${check.reason}`);
   }
-  if (!approval.allowedMethods.includes("POST"))
-    throw new ConfigValidationError("Auth approval must include the password-login POST");
+  const authOrigins = config.scope.allowedOrigins.filter(origin => {
+    const url = new URL(origin);
+    return url.protocol === "https:" && url.hostname.endsWith(".supabase.co");
+  });
+  if (authOrigins.length !== 1)
+    throw new ConfigValidationError("Authenticated read requires exactly one scoped HTTPS Supabase auth origin");
+  const tokenUrl = new URL("/auth/v1/token?grant_type=password", authOrigins[0]);
+  for (const method of ["OPTIONS", "POST"] as const) {
+    const check = evaluateApproval({ approval, targetUrl: tokenUrl.toString(),
+      environment: "staging", requestedMode: "authenticated-read",
+      requestedMethod: method, authenticated: true,
+      requestedTestAccountRef: accountRef,
+      deeperScanningEnabled: true, requiresExternalEgress: true,
+      requestedLimits: { maxRequests: config.scope.maxRequests, maxDurationMs: config.scope.maxDurationMs },
+    });
+    if (!check.allowed) throw new ConfigValidationError(`${check.code}: ${check.reason}`);
+  }
   const artifactRoot = path.resolve("artifacts");
   await mkdir(artifactRoot, { recursive: true });
   const jobDir = await mkdtemp(path.join(artifactRoot, ".auth-job-"));
@@ -90,10 +149,8 @@ export async function runAuthReadScan(
     const line = worker.stdout.trim().split(/\r?\n/).at(-1);
     if (!line) throw new Error("Authenticated worker produced no result");
     const output = JSON.parse(line) as Record<string, unknown>;
-    if (!["completed", "not-tested", "scanner-error"].includes(String(output.outcome)))
-      throw new Error("Authenticated worker result malformed");
     if (worker.code !== 0) throw new Error("Authenticated worker failed");
-    return output;
+    return projectAuthReadResult(output, accountRef, protectedPaths);
   } finally {
     await podman(["rm", "-f", browserName], true).catch(() => {});
     if (brokerCreated) await podman(["rm", "-f", brokerName], true).catch(() => {});

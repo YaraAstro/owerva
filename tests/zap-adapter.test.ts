@@ -967,9 +967,18 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
         scratchLimitMb: 64,
       },
       targetHostPort: "tls.example.com:443",
+      proxyHostPort: "owerva-tls-broker-fixture:8444",
     });
     expect(tlsSpec.args).toContain(PINNED_TESTSSL_TOOL.containerImage);
     expect(tlsSpec.args).toContain("tls.example.com:443");
+    expect(tlsSpec.args).toContain("--proxy");
+    expect(tlsSpec.args).toContain("owerva-tls-broker-fixture:8444");
+    expect(() => buildTestsslInvocationSpec({
+      runtime: "podman", jobId: "job-tls-spec",
+      scratchDir: path.join(os.tmpdir(), "owerva-tls-spec-test"),
+      ceilings: { cpus: 1, memoryMb: 256, pidsLimit: 64, timeoutMs: 10_000, scratchLimitMb: 64 },
+      targetHostPort: "tls.example.com:443", proxyHostPort: "public.example.com:8444",
+    })).toThrow(/job-local TLS broker/);
 
     // 4. Sanitizer checks
     expect(
