@@ -19,6 +19,7 @@ import { createFetchGate } from "./fetch-gate.js";
 
 const MAX_API_BYTES = 64 * 1024;
 const MAX_AUTH_BODY_BYTES = 4 * 1024;
+const MAX_ACTIVE_BODY_BYTES = 32 * 1024;
 const MAX_REQUEST_HEADERS = 32;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const HOP_HEADERS =
@@ -104,7 +105,7 @@ function parseRegistration(input: unknown): BrokerRegistration {
   return { job, tokenSha256: raw.tokenSha256, liveApproval };
 }
 
-function readApprovedAuthBody(
+function readApprovedRequestBody(
   input: Record<string, unknown>,
   headers: Record<string, string>,
   target: URL,
@@ -113,6 +114,19 @@ function readApprovedAuthBody(
   if (input.method !== "POST") {
     if (input.bodyBase64 !== undefined) throw new Error("Unexpected broker request body");
     return undefined;
+  }
+  if (job.requestedMode === "active-scan") {
+    if (job.deeperScanningEnabled !== true || job.requestedTestAccountRef ||
+        target.protocol !== "https:" ||
+        typeof input.bodyBase64 !== "string" ||
+        input.bodyBase64.length > Math.ceil(MAX_ACTIVE_BODY_BYTES * 4 / 3) + 4 ||
+        !/^(?:[A-Za-z0-9+/]+={0,2})?$/.test(input.bodyBase64) ||
+        Object.keys(headers).some(name => /^(authorization|cookie|proxy-authorization)$/i.test(name)))
+      throw new Error("Unapproved active request body");
+    const body = Buffer.from(input.bodyBase64, "base64");
+    if (body.length > MAX_ACTIVE_BODY_BYTES || body.toString("base64") !== input.bodyBase64)
+      throw new Error("Invalid active request body");
+    return body;
   }
   if (
     job.requestedMode !== "authenticated-read" ||
@@ -194,7 +208,10 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
         throw new Error("Unapproved broker request");
       const headers = safeHeaders(input.headers);
       if (!headers) throw new Error("Invalid broker headers");
-      const requestBody = readApprovedAuthBody(input, headers, new URL(input.url), job);
+      if (job.requestedMode === "active-scan" &&
+          Object.keys(headers).some(name => /^(authorization|cookie|proxy-authorization)$/i.test(name)))
+        throw new Error("Active request credentials are not approved");
+      const requestBody = readApprovedRequestBody(input, headers, new URL(input.url), job);
       const policy = createScopePolicy(job.config, {
         allowNonFixtureModes: true,
       });
@@ -240,7 +257,7 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
       if (!snapshotApproval.allowed)
         throw new Error(`${snapshotApproval.code}: ${snapshotApproval.reason}`);
       const key = `${job.jobId}:${registration.tokenSha256}`;
-      if (requestBody) {
+      if (requestBody && job.requestedMode === "authenticated-read") {
         if (authAttempts.has(key)) throw new Error("Authentication attempt limit exceeded");
         authAttempts.add(key);
       }
@@ -273,6 +290,10 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
           ),
         });
         budgets.set(key, budget);
+      }
+      if (requestBody && job.requestedMode === "active-scan") {
+        const bodyBudget = budget.recordBytes(requestBody.length);
+        if (!bodyBudget.allowed) throw new Error(bodyBudget.reason);
       }
       const now = Date.now();
       const rate = Math.min(

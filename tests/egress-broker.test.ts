@@ -129,6 +129,42 @@ function authRegistration() {
     liveApproval: approval, token };
 }
 
+function activeRegistration() {
+  const now = Date.now();
+  const origin = "https://staging.example.com";
+  const config = loadConfigFromString(JSON.stringify({
+    version: 1, profile: "standard", target: { baseUrl: `${origin}/good` },
+    scope: { mode: "staging", allowedOrigins: [origin], allowedPaths: ["/good"],
+      maxRequests: 3, maxBytes: 20, maxDurationMs: 30000 },
+  }), { format: "json" }).config;
+  const approval = ApprovalRecord.parse({
+    approvalId: "egress-active-test", project: "broker-test", operator: "tester",
+    permissionReference: "AUTH-ACTIVE-1", permissionBasis: "written-authorization",
+    domainOwnershipOnly: false, environment: "staging", allowedOrigins: [origin],
+    allowedPaths: ["/good"], allowedModes: ["active-scan"],
+    allowedMethods: ["GET", "POST"],
+    limits: { maxRequestsPerSecond: 100, maxRequests: 3,
+      maxDurationMs: 30000, maxPages: 1, maxBytes: 20 },
+    permittedTestAccountRefs: [],
+    issuedAt: new Date(now - 1000).toISOString(),
+    expiresAt: new Date(now + 60000).toISOString(), revoked: false,
+    reviewer: { reviewerId: "reviewer", status: "approved",
+      reviewedAt: new Date(now - 1000).toISOString(),
+      writtenApprovalRef: "REV-ACTIVE-1", approvedModes: ["active-scan"],
+      approvedEgress: true },
+  });
+  const job = new WorkerBroker().prepareJob({
+    jobId: "job-egress-active", runId: "run-egress-active", workerType: "browser",
+    config, approval, requestedMode: "active-scan", deeperScanningEnabled: true,
+    requiresExternalEgress: true,
+    ceilings: { cpus: 1, memoryMb: 512, pidsLimit: 64,
+      timeoutMs: 30000, scratchLimitMb: 64 },
+  });
+  const token = randomBytes(32).toString("base64url");
+  return { job, tokenSha256: createHash("sha256").update(token).digest("hex"),
+    liveApproval: approval, token };
+}
+
 async function start(
   input: ReturnType<typeof registration>,
   address = "93.184.215.14",
@@ -201,6 +237,34 @@ async function rawTunnelAttempt(
 }
 
 describe("T30 egress broker boundary", () => {
+  it("counts approved active POST bodies and denies credentials, scope escapes, and byte exhaustion", async () => {
+    const record = activeRegistration();
+    let calls = 0;
+    const broker = createEgressBroker({ loadRegistration: async () => record,
+      resolver: async () => [{ address: "93.184.215.14", family: 4 }],
+      transport: async request => { calls += 1; expect(request.method).toBe("POST");
+        expect(request.body?.toString()).toBe("q=probe");
+        return { status: 200, headers: { "content-type": "text/plain" }, body: Buffer.from("ok") }; },
+    });
+    servers.push(broker);
+    await new Promise<void>(resolve => broker.listen(0, "127.0.0.1", resolve));
+    const bound = broker.address();
+    if (!bound || typeof bound === "string") throw new Error("No broker port");
+    const endpoint = `http://127.0.0.1:${bound.port}/v1/fetch`;
+    const send = (url: string, body: string, headers: Record<string, string> = {}) => fetch(endpoint, {
+      method: "POST", headers: { authorization: `Bearer ${record.token}`,
+        "content-type": "application/json" },
+      body: JSON.stringify({ jobId: record.job.jobId, url, method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+        bodyBase64: Buffer.from(body).toString("base64") }),
+    });
+    expect((await send("https://staging.example.com/other", "q=probe")).status).toBe(403);
+    expect((await send("https://staging.example.com/good", "q=probe", { cookie: "session=secret" })).status).toBe(403);
+    expect((await send("https://staging.example.com/good", "q=probe")).status).toBe(200);
+    expect((await send("https://staging.example.com/good", "q=probe")).status).toBe(200);
+    expect((await send("https://staging.example.com/good", "q=probe")).status).toBe(403);
+    expect(calls).toBe(2);
+  });
   it("retries one transient GET transport failure within the request budget", async () => {
     const record = registration();
     let calls = 0;
