@@ -113,6 +113,21 @@ function makeFixtureConfig(
 }
 
 describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
+  it("normalizes structured testssl endpoint sections and rejects empty or off-target reports", () => {
+    const base = { runId: "tls-structured", targetId: "https://tls.example.com/",
+      targetUrl: "https://tls.example.com/", evidenceIds: [],
+      environment: { browser: "chromium" as const, viewport: { width: 375, height: 812 } } };
+    const report = { version: "3.2.4", scanResult: [{ targetHost: "tls.example.com", port: "443",
+      protocols: [{ id: "TLS1_3", severity: "OK", finding: "offered" }],
+      vulnerabilities: [{ id: "heartbleed", severity: "HIGH", finding: "affected" }] }] };
+    const parsed = parseTestsslReport({ ...base, rawReport: report });
+    expect(parsed.results.map(item => item.outcome)).toEqual(["passed", "failed"]);
+    expect(parsed.findings).toHaveLength(1);
+    expect(() => parseTestsslReport({ ...base, rawReport: { ...report,
+      scanResult: [{ targetHost: "other.example.com", port: "443", protocols: report.scanResult[0]!.protocols }] } })).toThrow();
+    expect(() => parseTestsslReport({ ...base, rawReport: { ...report,
+      scanResult: [{ targetHost: "tls.example.com", port: "443", protocols: [] }] } })).toThrow();
+  });
   it("marks proxy raw-socket failures as untested scanner coverage, not a site finding", () => {
     const parsed = parseTestsslReport({
       runId: "tls-proxy-fixture", targetId: "https://tls.example.com/",
@@ -960,7 +975,7 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
         tlsOut.normalized.results.find(
           (r) => r.ruleId === "OWERVA-TLS-CERT_OCSP",
         )?.outcome,
-      ).toBe("manual-review");
+      ).toBe("not-tested");
       for (const f of tlsOut.normalized.findings) {
         expect(f.verification).not.toBe("verified");
       }
@@ -987,6 +1002,7 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
     expect(tlsSpec.args).toContain("owerva-tls-broker-fixture:8444");
     expect(tlsSpec.args).toContain("--ip=proxy");
     expect(tlsSpec.args).toContain("--nodns=min");
+    expect(tlsSpec.args).toContain("--env=DNS_VIA_PROXY=true");
     expect(() => buildTestsslInvocationSpec({
       runtime: "podman", jobId: "job-tls-spec",
       scratchDir: path.join(os.tmpdir(), "owerva-tls-spec-test"),

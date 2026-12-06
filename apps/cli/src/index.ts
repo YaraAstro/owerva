@@ -271,7 +271,14 @@ program
     try {
       const { runContainedTlsScan } = await import("./tls-contained.js");
       const output = await runContainedTlsScan(opts.config, opts.approval);
-      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+      const summary = output.result.outcome === "completed"
+        ? { outputPath: output.outputPath, outcome: output.result.outcome,
+            coverage: output.result.normalized.coverage.reduce<Record<string, number>>((counts, item) => {
+              counts[item.outcome] = (counts[item.outcome] ?? 0) + 1; return counts;
+            }, {}), findings: output.result.normalized.findings.length, brokerEvents: output.brokerEvents }
+        : { outputPath: output.outputPath, outcome: output.result.outcome,
+            reason: output.result.reason, brokerEvents: output.brokerEvents };
+      process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
       if (output.result.outcome !== "completed" ||
           output.result.normalized.coverage.some(item => item.outcome === "scanner-error") ||
           !output.result.normalized.coverage.some(item =>

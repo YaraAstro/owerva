@@ -61,6 +61,33 @@ async function rawRequest(port: number, payload: Buffer): Promise<Buffer> {
   });
 }
 
+async function lfConnectRequest(port: number, authority: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, "127.0.0.1");
+    socket.setTimeout(3000, () => socket.destroy(new Error("LF CONNECT timed out")));
+    socket.on("connect", () => socket.write(`CONNECT ${authority} HTTP/1.0\n\n`));
+    socket.on("data", chunk => { resolve(chunk.toString()); socket.destroy(); });
+    socket.on("error", reject);
+  });
+}
+
+async function lfTunnelRoundTrip(port: number, authority: string, payload: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, "127.0.0.1");
+    let connected = false;
+    socket.setTimeout(3000, () => socket.destroy(new Error("LF tunnel timed out")));
+    socket.on("connect", () => socket.write(`CONNECT ${authority} HTTP/1.0\n\n`));
+    socket.on("data", chunk => {
+      if (!connected) {
+        if (!chunk.toString().includes("200 Connection Established")) { reject(new Error("LF CONNECT failed")); socket.destroy(); return; }
+        connected = true;
+        socket.write(payload);
+      } else { resolve(chunk); socket.destroy(); }
+    });
+    socket.on("error", reject);
+  });
+}
+
 describe("T31 TLS-only CONNECT boundary", () => {
   it("dials only an approved authority at a validated numeric address", async () => {
     const upstream = net.createServer(socket => socket.on("data", bytes => socket.write(bytes)));
@@ -161,5 +188,26 @@ describe("T31 TLS-only CONNECT boundary", () => {
     expect(responses.filter(value => value.includes("200 Connection Established"))).toHaveLength(1);
     expect(responses.filter(value => value.includes("403 Forbidden"))).toHaveLength(1);
     expect(dialCount).toBe(1);
+  });
+
+  it("accepts only the approved testssl LF-only CONNECT authority", async () => {
+    const upstream = net.createServer(socket => { fixtureSockets.push(socket); socket.on("data", bytes => socket.write(bytes)); });
+    servers.push(upstream);
+    await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
+    const addr = upstream.address();
+    if (!addr || typeof addr === "string") throw new Error("No upstream port");
+    let dials = 0;
+    const broker = createTlsConnectBroker({ loadRegistration: async () => registration(),
+      resolver: async () => [{ address: "93.184.215.14", family: 4 }],
+      dial: () => { dials += 1; return net.connect(addr.port, "127.0.0.1"); } });
+    servers.push(broker);
+    await new Promise<void>(resolve => broker.listen(0, "127.0.0.1", resolve));
+    const proxy = broker.address();
+    if (!proxy || typeof proxy === "string") throw new Error("No proxy port");
+    expect(await lfConnectRequest(proxy.port, "tls.example.com:443")).toContain("200 Connection Established");
+    const hello = Buffer.from([0x16, 0x03, 0x01, 0, 4, 0x01, 0, 0, 0]);
+    expect(await lfTunnelRoundTrip(proxy.port, "tls.example.com:443", hello)).toEqual(hello);
+    expect(await lfConnectRequest(proxy.port, "other.example.com:443")).toContain("403 Forbidden");
+    expect(dials).toBe(2);
   });
 });

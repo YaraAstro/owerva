@@ -1,4 +1,3 @@
-import http from "node:http";
 import net, { type Socket } from "node:net";
 import { ApprovalRecord, WorkerJobPayload, type WorkerJobPayload as Job } from "@owerva/schema";
 import { createScopePolicy, defaultDnsResolver, evaluateApproval,
@@ -52,7 +51,7 @@ function isTlsClientHello(packet: Buffer | undefined): packet is Buffer {
 }
 
 /** Dedicated one-job TLS broker. Attach it only to a private TLS scanner network. */
-export function createTlsConnectBroker(options: TlsConnectBrokerOptions): http.Server {
+export function createTlsConnectBroker(options: TlsConnectBrokerOptions): net.Server {
   const resolver = options.resolver ?? defaultDnsResolver;
   const dial = options.dial ?? ((address: string, port: number) => net.connect({ host: address, port }));
   const started = Date.now();
@@ -60,12 +59,7 @@ export function createTlsConnectBroker(options: TlsConnectBrokerOptions): http.S
   let active = 0;
   let totalBytes = 0;
   const sockets = new Set<Socket>();
-  const server = http.createServer((_req, res) => {
-    process.stderr.write("TLS_EVENT:method-denied\n");
-    res.writeHead(405, { connection: "close" }); res.end();
-  });
-  server.on("connection", () => process.stderr.write("TLS_EVENT:tcp-accepted\n"));
-  server.on("upgrade", (_req, socket) => socket.destroy());
+  const server = net.createServer();
   const handleTunnel = (client: Socket, authority?: string, initialPacket?: Buffer) => {
     const rawTls = initialPacket !== undefined;
     client.pause();
@@ -135,23 +129,41 @@ export function createTlsConnectBroker(options: TlsConnectBrokerOptions): http.S
       else client.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n", () => client.destroy());
     });
   };
-  server.on("clientError", (error, socket) => {
-    const packet = (error as Error & { rawPacket?: Buffer }).rawPacket;
-    if (!isTlsClientHello(packet)) {
-      const packetClass = packet?.[0] === 0x80 ? "sslv2-record" :
-        packet?.[0] === 0x16 ? "tls-record-rejected" : "other-record";
-      process.stderr.write(`TLS_EVENT:${packetClass}\n`);
-      socket.destroy();
-      return;
-    }
-    process.stderr.write("TLS_EVENT:raw-tls-received\n");
-    handleTunnel(socket as Socket, undefined, packet);
-  });
-  server.on("connect", (request, rawClient, head) => {
-    process.stderr.write("TLS_EVENT:connect-received\n");
-    const client = rawClient as Socket;
-    if (head.length !== 0) { client.destroy(); return; }
-    handleTunnel(client, request.url);
+  server.on("connection", client => {
+    process.stderr.write("TLS_EVENT:tcp-accepted\n");
+    let first = Buffer.alloc(0);
+    const onData = (chunk: Buffer) => {
+      first = Buffer.concat([first, chunk]);
+      if (first.length > 20_000) { client.destroy(); return; }
+      if (first[0] === 0x16) {
+        if (first.length < 6) return;
+        client.removeListener("data", onData);
+        if (isTlsClientHello(first)) {
+          process.stderr.write("TLS_EVENT:raw-tls-received\n");
+          handleTunnel(client, undefined, first);
+        } else client.destroy();
+        return;
+      }
+      const prefix = "CONNECT";
+      const firstText = first.toString("ascii");
+      if (first.length > 512 || !prefix.startsWith(firstText.slice(0, Math.min(firstText.length, prefix.length)))) {
+        client.destroy(); return;
+      }
+      const separator = firstText.includes("\r\n\r\n") ? "\r\n\r\n" : "\n\n";
+      const end = firstText.indexOf(separator);
+      if (end < 0) return;
+      client.removeListener("data", onData);
+      if (end + separator.length !== first.length) { client.destroy(); return; }
+      const lines = firstText.slice(0, end).split(separator === "\r\n\r\n" ? "\r\n" : "\n");
+      const match = /^CONNECT ([a-zA-Z0-9.-]+):443 HTTP\/1\.[01]$/.exec(lines[0] ?? "");
+      const authority = match ? `${match[1]}:443` : "";
+      if (!match || lines.slice(1).some(line => line !== `Host: ${authority}`)) {
+        client.destroy(); return;
+      }
+      process.stderr.write(`TLS_EVENT:${separator === "\n\n" ? "lf-connect-received" : "connect-received"}\n`);
+      handleTunnel(client, authority);
+    };
+    client.on("data", onData);
   });
   server.on("close", () => { for (const socket of sockets) socket.destroy(); });
   return server;

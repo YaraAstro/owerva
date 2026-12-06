@@ -472,6 +472,7 @@ export function buildTestsslInvocationSpec(options: {
       `--network=${networkName}`,
       `--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=${ceilings.scratchLimitMb}m`,
       `--mount=type=bind,src=${resolvedScratch},dst=/scratch`,
+      ...(proxyHostPort ? ["--env=DNS_VIA_PROXY=true"] : []),
       PINNED_TESTSSL_TOOL.containerImage,
       "--quiet",
       "--warnings=batch",
@@ -1448,9 +1449,23 @@ export async function runTestsslAudit(
         activeSecretLeases,
       });
     } catch (err) {
+      const shape = (() => {
+        if (!rawJson || typeof rawJson !== "object" || Array.isArray(rawJson))
+          return { root: Array.isArray(rawJson) ? "array" : typeof rawJson };
+        const root = rawJson as Record<string, unknown>;
+        const first = Array.isArray(root.scanResult) ? root.scanResult[0] : undefined;
+        const known = new Set(["id", "severity", "finding", "targetHost", "port", "rDNS",
+          "scanResult", "version", "startTime", "scanTime", "scanProblem"]);
+        return { root: "object", scanResult: Array.isArray(root.scanResult) ? "array" : typeof root.scanResult,
+          first: Array.isArray(first) ? "array" : first === null ? "null" : typeof first,
+          firstKnownKeys: first && typeof first === "object" && !Array.isArray(first)
+            ? Object.keys(first).filter(key => known.has(key)).sort() : [],
+          firstKeyCount: first && typeof first === "object" && !Array.isArray(first)
+            ? Math.min(Object.keys(first).length, 100) : 0 };
+      })();
       const reason =
         err instanceof TestsslReportParseError
-          ? err.message
+          ? `${err.message}; report shape: ${JSON.stringify(shape)}`
           : `testssl.sh report validation failed: ${err instanceof Error ? err.message : String(err)}`;
       return {
         outcome: "scanner-error",
