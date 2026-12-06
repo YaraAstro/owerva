@@ -96,8 +96,27 @@ export async function runAuthReadJob() {
   if (anonymous.some(check => !check.redirectedToLogin))
     return { outcome: "not-tested", phase: "anonymous", reason: "Anonymous access differed from expected redirect" };
   let authStep = "open-login";
+  let authPostAttempts = 0;
+  let authPostStatus: number | null = null;
+  const approvedAuthOrigins = job.config.scope.allowedOrigins.filter(value => {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname.endsWith(".supabase.co");
+  });
+  if (approvedAuthOrigins.length !== 1) throw new Error("Expected one approved auth origin");
   const authenticated = await runApprovedBrowserSession({
     run: async page => {
+      const isApprovedAuthPost = (raw: string, method: string) => {
+        try { const url = new URL(raw); return method === "POST" &&
+          url.origin === approvedAuthOrigins[0] && url.pathname === "/auth/v1/token" &&
+          url.searchParams.get("grant_type") === "password"; }
+        catch { return false; }
+      };
+      page.on("request", request => {
+        if (isApprovedAuthPost(request.url(), request.method())) authPostAttempts += 1;
+      });
+      page.on("response", response => {
+        if (isApprovedAuthPost(response.url(), response.request().method())) authPostStatus = response.status();
+      });
       await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
       authStep = "fill-email";
       await page.locator('input[type="email"]').fill(email);
@@ -128,6 +147,7 @@ export async function runAuthReadJob() {
     authenticated.outcome;
   if (authenticated.outcome !== "completed") return { outcome: authenticated.outcome, phase: "authenticated",
     step: authStep, interceptedRequests: authenticated.interceptedRequests,
+    authPostAttempts, authPostStatus,
     failureCategory,
     pageErrorCount: authenticated.pageErrors?.length ?? 0,
     reason: "Authenticated journey did not complete" };

@@ -24,6 +24,12 @@ export function projectAuthReadResult(output: Record<string, unknown>, accountRe
       interceptedRequests: Number.isSafeInteger(output.interceptedRequests) &&
         Number(output.interceptedRequests) >= 0 && Number(output.interceptedRequests) <= 1000
         ? output.interceptedRequests : undefined,
+      authPostAttempts: Number.isSafeInteger(output.authPostAttempts) &&
+        Number(output.authPostAttempts) >= 0 && Number(output.authPostAttempts) <= 100
+        ? output.authPostAttempts : undefined,
+      authPostStatus: Number.isInteger(output.authPostStatus) &&
+        Number(output.authPostStatus) >= 100 && Number(output.authPostStatus) <= 599
+        ? output.authPostStatus : null,
       reason: "Contained authenticated read check did not complete",
     };
   }

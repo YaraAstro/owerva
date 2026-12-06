@@ -57,6 +57,7 @@ try {
   pnpm build
   if ($LASTEXITCODE -ne 0) { throw 'Workspace build failed' }
   Copy-Item -LiteralPath 'workers/egress-broker/dist/index.js' -Destination 'infrastructure/docker/bundles/egress-broker/dist/index.js' -Force
+  Copy-Item -LiteralPath 'workers/egress-broker/dist/fetch-gate.js' -Destination 'infrastructure/docker/bundles/egress-broker/dist/fetch-gate.js' -Force
   Copy-Item -LiteralPath 'workers/browser/dist/auth-read.js' -Destination 'infrastructure/docker/bundles/browser-worker/dist/auth-read.js' -Force
   Copy-Item -LiteralPath 'workers/browser/dist/main.js' -Destination 'infrastructure/docker/bundles/browser-worker/dist/main.js' -Force
   Copy-Item -LiteralPath 'workers/browser/dist/index.js' -Destination 'infrastructure/docker/bundles/browser-worker/dist/index.js' -Force

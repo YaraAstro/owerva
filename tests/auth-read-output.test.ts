@@ -29,9 +29,25 @@ describe("T32 authenticated read output boundary", () => {
   it("does not copy raw worker failure reasons or tokens", () => {
     const output = projectAuthReadResult({ outcome: "not-tested", phase: "authenticated",
       step: "await-post-login", failureCategory: "transport", interceptedRequests: 24,
+      authPostAttempts: 1, authPostStatus: 400,
       reason: "fixture-secret", token: "fixture-secret" }, "admin-test", ["/admin"]);
     expect(JSON.stringify(output)).not.toContain("fixture-secret");
     expect(output).toMatchObject({ outcome: "not-tested", phase: "authenticated",
-      failureCategory: "transport", interceptedRequests: 24 });
+      failureCategory: "transport", interceptedRequests: 24,
+      authPostAttempts: 1, authPostStatus: 400 });
+  });
+
+  it("drops malformed auth POST telemetry", () => {
+    const output = projectAuthReadResult({ outcome: "scanner-error", phase: "authenticated",
+      authPostAttempts: 101, authPostStatus: "200", body: "fixture-secret" }, "admin-test", ["/admin"]);
+    expect(output).toMatchObject({ authPostAttempts: undefined, authPostStatus: null });
+    expect(JSON.stringify(output)).not.toContain("fixture-secret");
+  });
+
+  it("reports repeated auth attempts without exposing their requests", () => {
+    const output = projectAuthReadResult({ outcome: "not-tested", phase: "authenticated",
+      authPostAttempts: 2, authPostStatus: null, requests: "fixture-secret" }, "admin-test", ["/admin"]);
+    expect(output).toMatchObject({ authPostAttempts: 2, authPostStatus: null });
+    expect(JSON.stringify(output)).not.toContain("fixture-secret");
   });
 });

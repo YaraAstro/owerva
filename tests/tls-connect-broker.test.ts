@@ -46,6 +46,18 @@ async function connectRequest(port: number, authority: string): Promise<string> 
   });
 }
 
+async function rawRequest(port: number, payload: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, "127.0.0.1");
+    const chunks: Buffer[] = [];
+    socket.setTimeout(3000, () => socket.destroy(new Error("Raw TLS probe timed out")));
+    socket.on("connect", () => socket.write(payload));
+    socket.on("data", chunk => { chunks.push(chunk); socket.end(); });
+    socket.on("error", reject);
+    socket.on("close", () => resolve(Buffer.concat(chunks)));
+  });
+}
+
 describe("T31 TLS-only CONNECT boundary", () => {
   it("dials only an approved authority at a validated numeric address", async () => {
     const upstream = net.createServer(socket => socket.on("data", bytes => socket.write(bytes)));
@@ -83,5 +95,36 @@ describe("T31 TLS-only CONNECT boundary", () => {
     if (!proxy || typeof proxy === "string") throw new Error("No proxy port");
     expect(await connectRequest(proxy.port, "tls.example.com:443")).toContain("403 Forbidden");
     expect(dialCount).toBe(0);
+  });
+
+  it("relays a TLS ClientHello to the approved numeric target and rejects other raw bytes", async () => {
+    let upstreamBytes = 0;
+    const upstream = net.createServer(socket => socket.on("data", bytes => {
+      upstreamBytes += bytes.length;
+      process.stderr.write(`UPSTREAM_FIXTURE_BYTES:${bytes.length}\n`);
+      socket.write(bytes);
+    }));
+    servers.push(upstream);
+    await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
+    const addr = upstream.address();
+    if (!addr || typeof addr === "string") throw new Error("No upstream port");
+    let dialCount = 0;
+    const broker = createTlsConnectBroker({ loadRegistration: async () => registration(),
+      resolver: async () => [{ address: "93.184.215.14", family: 4 }],
+      dial: (address, port) => {
+        expect(address).toBe("93.184.215.14"); expect(port).toBe(443);
+        dialCount += 1;
+        return net.connect(addr.port, "127.0.0.1");
+      } });
+    servers.push(broker);
+    await new Promise<void>(resolve => broker.listen(0, "127.0.0.1", resolve));
+    const proxy = broker.address();
+    if (!proxy || typeof proxy === "string") throw new Error("No proxy port");
+    const hello = Buffer.from([0x16, 0x03, 0x01, 0, 4, 0x01, 0, 0, 0]);
+    expect(await rawRequest(proxy.port, hello)).toEqual(hello);
+    expect(upstreamBytes).toBe(hello.length);
+    expect(dialCount).toBe(1);
+    await rawRequest(proxy.port, Buffer.from([0x00, 0x03, 0x01, 0, 4, 0x01, 0, 0, 0]));
+    expect(dialCount).toBe(1);
   });
 });

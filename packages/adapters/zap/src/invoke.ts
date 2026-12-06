@@ -475,7 +475,7 @@ export function buildTestsslInvocationSpec(options: {
       PINNED_TESTSSL_TOOL.containerImage,
       "--quiet",
       "--warnings=batch",
-      ...(proxyHostPort ? ["--proxy", proxyHostPort] : []),
+      ...(proxyHostPort ? ["--proxy", proxyHostPort, "--ip=proxy", "--nodns=min"] : []),
       "--jsonfile-pretty",
       `/scratch/${reportFileName}`,
       targetHostPort,

@@ -43,7 +43,14 @@ function parseRegistration(raw: unknown): { job: Job; approval: ApprovalRecord; 
   return { job, approval, target };
 }
 
-/** Dedicated one-job CONNECT proxy. Attach it only to a private TLS scanner network. */
+function isTlsClientHello(packet: Buffer | undefined): packet is Buffer {
+  if (!packet || packet.length < 5 || packet.length > 16_384) return false;
+  const recordLength = packet.readUInt16BE(3);
+  return packet[0] === 0x16 && packet[1] === 0x03 && packet[2]! <= 0x04 &&
+    recordLength > 0 && recordLength <= 16_384;
+}
+
+/** Dedicated one-job TLS broker. Attach it only to a private TLS scanner network. */
 export function createTlsConnectBroker(options: TlsConnectBrokerOptions): http.Server {
   const resolver = options.resolver ?? defaultDnsResolver;
   const dial = options.dial ?? ((address: string, port: number) => net.connect({ host: address, port }));
@@ -53,34 +60,46 @@ export function createTlsConnectBroker(options: TlsConnectBrokerOptions): http.S
   let totalBytes = 0;
   const sockets = new Set<Socket>();
   const server = http.createServer((_req, res) => {
+    process.stderr.write("TLS_EVENT:method-denied\n");
     res.writeHead(405, { connection: "close" }); res.end();
   });
+  server.on("connection", () => process.stderr.write("TLS_EVENT:tcp-accepted\n"));
   server.on("upgrade", (_req, socket) => socket.destroy());
-  server.on("connect", (request, rawClient, head) => {
-    const client = rawClient as Socket;
+  const handleTunnel = (client: Socket, authority?: string, initialPacket?: Buffer) => {
+    const rawTls = initialPacket !== undefined;
+    client.pause();
+    let stage = "registration";
     void (async () => {
       const { job, target } = parseRegistration(await options.loadRegistration());
+      stage = "authority-or-budget";
       const expected = `${target.hostname}:443`;
-      if (request.url !== expected || head.length !== 0 ||
+      if ((!rawTls && authority !== expected) ||
           connections >= Math.min(MAX_CONNECTIONS, job.config.scope.maxRequests) ||
           active >= MAX_CONCURRENT ||
           Date.now() - started >= Math.min(MAX_DURATION_MS, job.config.scope.maxDurationMs) ||
-          totalBytes >= Math.min(MAX_TOTAL_BYTES, job.config.scope.maxBytes))
-        throw new Error("TLS CONNECT denied by job scope or budget");
+          totalBytes + (initialPacket?.length ?? 0) >= Math.min(MAX_TOTAL_BYTES, job.config.scope.maxBytes))
+        throw new Error("TLS tunnel denied by job scope or budget");
       const policy = createScopePolicy(job.config, { allowNonFixtureModes: true });
+      stage = "dns";
       const addresses = await resolver(target.hostname);
       if (addresses.length === 0) throw new Error("TLS DNS returned no addresses");
       for (const entry of addresses) {
         if (!validateResolvedAddress(entry.address, policy!).allowed)
           throw new Error("TLS DNS contained a forbidden address");
       }
-      // Count before dialing so concurrent attempts cannot exceed the ceiling.
+      // Recheck after the asynchronous lookup, then reserve before dialing.
+      if (connections >= Math.min(MAX_CONNECTIONS, job.config.scope.maxRequests) ||
+          active >= MAX_CONCURRENT ||
+          Date.now() - started >= Math.min(MAX_DURATION_MS, job.config.scope.maxDurationMs))
+        throw new Error("TLS connection budget exhausted");
       connections += 1; active += 1;
+      stage = "dial";
       let upstream: Socket;
       try { upstream = dial(addresses[0]!.address, 443); }
       catch { active -= 1; throw new Error("TLS upstream dial failed"); }
       sockets.add(client); sockets.add(upstream);
-      let socketBytes = 0;
+      let socketBytes = initialPacket?.length ?? 0;
+      totalBytes += socketBytes;
       const closePair = () => { client.destroy(); upstream.destroy(); };
       const count = (chunk: Buffer) => {
         socketBytes += chunk.length; totalBytes += chunk.length;
@@ -92,15 +111,43 @@ export function createTlsConnectBroker(options: TlsConnectBrokerOptions): http.S
       client.on("data", count); upstream.on("data", count);
       client.setTimeout(15_000, closePair); upstream.setTimeout(15_000, closePair);
       upstream.once("connect", () => {
-        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-        client.pipe(upstream); upstream.pipe(client);
+        process.stderr.write("TLS_EVENT:upstream-connected\n");
+        stage = "tunnel";
+        if (initialPacket) {
+          client.on("data", chunk => upstream.write(chunk));
+          upstream.on("data", chunk => client.write(chunk));
+          upstream.write(initialPacket);
+          client.resume();
+        } else {
+          client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          client.pipe(upstream); upstream.pipe(client);
+        }
       });
       client.once("close", () => { active -= 1; sockets.delete(client); sockets.delete(upstream); upstream.destroy(); });
       upstream.once("close", () => client.destroy());
-      upstream.once("error", closePair); client.once("error", closePair);
+      upstream.once("error", () => { process.stderr.write("TLS_EVENT:upstream-error\n"); closePair(); });
+      client.once("error", closePair);
     })().catch(() => {
-      client.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n", () => client.destroy());
+      process.stderr.write(`TLS_EVENT:denied-${stage}\n`);
+      if (rawTls) client.destroy();
+      else client.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n", () => client.destroy());
     });
+  };
+  server.on("clientError", (error, socket) => {
+    const packet = (error as Error & { rawPacket?: Buffer }).rawPacket;
+    if (!isTlsClientHello(packet)) {
+      process.stderr.write("TLS_EVENT:http-parse-error\n");
+      socket.destroy();
+      return;
+    }
+    process.stderr.write("TLS_EVENT:raw-tls-received\n");
+    handleTunnel(socket as Socket, undefined, packet);
+  });
+  server.on("connect", (request, rawClient, head) => {
+    process.stderr.write("TLS_EVENT:connect-received\n");
+    const client = rawClient as Socket;
+    if (head.length !== 0) { client.destroy(); return; }
+    handleTunnel(client, request.url);
   });
   server.on("close", () => { for (const socket of sockets) socket.destroy(); });
   return server;

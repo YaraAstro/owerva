@@ -518,6 +518,15 @@ export function parseTestsslReport(
     const ruleId = testsslRuleId(entry.id);
     const findingText = sanitizeTextForExport(entry.finding, leases, 300);
 
+    if (/Sockets didn't work/i.test(entry.finding)) {
+      const reason = "testssl.sh raw-socket checks did not run through the contained proxy; no target TLS conclusion";
+      results.push(TestResult.parse({ ruleId, ruleVersion: report.version,
+        targetId: input.targetId, outcome: "not-tested", evidenceIds: [...input.evidenceIds], reason }));
+      coverage.push(CoverageEntry.parse({ targetId: input.targetId, ruleId,
+        environment: input.environment, planned, outcome: "not-tested", reason }));
+      continue;
+    }
+
     if (entry.severity === "FATAL") {
       const reason = `testssl.sh fatal diagnostic error on '${entry.id}': ${findingText}`;
       results.push(

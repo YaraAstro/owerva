@@ -113,6 +113,18 @@ function makeFixtureConfig(
 }
 
 describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
+  it("marks proxy raw-socket failures as untested scanner coverage, not a site finding", () => {
+    const parsed = parseTestsslReport({
+      runId: "tls-proxy-fixture", targetId: "https://tls.example.com/",
+      targetUrl: "https://tls.example.com/", evidenceIds: [],
+      environment: { browser: "chromium", viewport: { width: 375, height: 812 } },
+      rawReport: { version: "3.2.4", scanResult: [{ id: "optimal_proto", severity: "WARN",
+        finding: "Sockets didn't work. Testing only succeeded using openssl.", port: "443" }] },
+    });
+    expect(parsed.results).toMatchObject([{ outcome: "not-tested" }]);
+    expect(parsed.coverage).toMatchObject([{ outcome: "not-tested" }]);
+    expect(parsed.findings).toEqual([]);
+  });
   it("imports a bounded recorded HAR only in a passive network-none container", async () => {
     const origin = "http://127.0.0.1:4173";
     const config = makeFixtureConfig(origin);
@@ -177,9 +189,9 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
     );
     expect(PINNED_ZAP_TOOL.license).toBe("Apache-2.0");
 
-    expect(PINNED_TESTSSL_TOOL.version).toBe("3.2.0");
+    expect(PINNED_TESTSSL_TOOL.version).toBe("3.2.4");
     expect(PINNED_TESTSSL_TOOL.containerImage).toBe(
-      "docker.io/drwetter/testssl.sh:3.2.0",
+      "ghcr.io/testssl/testssl.sh@sha256:51918b1e954df0acee8c08d3ad5ce306710e4fefe49ed0e0f92728ecf9e7ff34",
     );
     expect(PINNED_TESTSSL_TOOL.license).toBe("GPL-2.0-only");
     expect(PINNED_TESTSSL_TOOL.attributionRequired).toBe(true);
@@ -973,6 +985,8 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
     expect(tlsSpec.args).toContain("tls.example.com:443");
     expect(tlsSpec.args).toContain("--proxy");
     expect(tlsSpec.args).toContain("owerva-tls-broker-fixture:8444");
+    expect(tlsSpec.args).toContain("--ip=proxy");
+    expect(tlsSpec.args).toContain("--nodns=min");
     expect(() => buildTestsslInvocationSpec({
       runtime: "podman", jobId: "job-tls-spec",
       scratchDir: path.join(os.tmpdir(), "owerva-tls-spec-test"),

@@ -263,6 +263,27 @@ program
   });
 
 program
+  .command("scan-tls-contained")
+  .description("Run approved staging TLS diagnostics through a scoped CONNECT broker")
+  .requiredOption("--config <file>", "Bounded HTTPS staging config")
+  .requiredOption("--approval <file>", "Current written ApprovalRecord JSON")
+  .action(async (opts: { config: string; approval: string }) => {
+    try {
+      const { runContainedTlsScan } = await import("./tls-contained.js");
+      const output = await runContainedTlsScan(opts.config, opts.approval);
+      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+      if (output.result.outcome !== "completed" ||
+          output.result.normalized.coverage.some(item => item.outcome === "scanner-error") ||
+          !output.result.normalized.coverage.some(item =>
+            item.outcome === "passed" || item.outcome === "failed" || item.outcome === "manual-review"))
+        process.exitCode = 1;
+    } catch (err) {
+      process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = err instanceof ConfigValidationError ? EXIT_CODES.INVALID_CONFIG : 1;
+    }
+  });
+
+program
   .command("scan-auth-read")
   .description("Check approved staging admin paths with a contained read-only login")
   .requiredOption("--config <file>", "Bounded staging config")

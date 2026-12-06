@@ -15,6 +15,7 @@ import {
   type DnsResolver,
   type PinnedTransport,
 } from "@owerva/scope";
+import { createFetchGate } from "./fetch-gate.js";
 
 const MAX_API_BYTES = 64 * 1024;
 const MAX_AUTH_BODY_BYTES = 4 * 1024;
@@ -159,6 +160,7 @@ function authorizedToken(raw: string | undefined, digest: string): boolean {
 
 /** The registry is read for every request so revocation or removal fails closed. */
 export function createEgressBroker(options: BrokerOptions): http.Server {
+  const acquireFetchSlot = createFetchGate();
   const budgets = new Map<string, BudgetTracker>();
   const requestTimes = new Map<string, number[]>();
   const authAttempts = new Set<string>();
@@ -297,13 +299,17 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
         ...(options.resolver ? { resolver: options.resolver } : {}),
         ...(options.transport ? { transport: options.transport } : {}),
       };
-      let result = await constrainedFetch(scope.normalized, fetchOptions);
-      // A read-only asset may be reset by the remote server during a burst.
-      // Each attempt rechecks DNS/IP and consumes another request from the job budget.
-      if (input.method === "GET" && result.outcome === "scanner-error" &&
-          result.reason.startsWith("Transport error for ") && !budget.cancelled) {
+      const releaseFetchSlot = await acquireFetchSlot();
+      let result;
+      try {
         result = await constrainedFetch(scope.normalized, fetchOptions);
-      }
+        // A read-only asset may be reset by the remote server during a burst.
+        // Each attempt rechecks DNS/IP and consumes another request from the job budget.
+        if (input.method === "GET" && result.outcome === "scanner-error" &&
+            result.reason.startsWith("Transport error for ") && !budget.cancelled) {
+          result = await constrainedFetch(scope.normalized, fetchOptions);
+        }
+      } finally { releaseFetchSlot(); }
       if (result.outcome !== "completed") {
         json(res, result.outcome === "not-tested" ? 403 : 502, {
           error: result.reason,
