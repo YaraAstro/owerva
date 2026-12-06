@@ -117,12 +117,14 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
     const base = { runId: "tls-structured", targetId: "https://tls.example.com/",
       targetUrl: "https://tls.example.com/", evidenceIds: [],
       environment: { browser: "chromium" as const, viewport: { width: 375, height: 812 } } };
-    const report = { version: "3.2.4", scanResult: [{ targetHost: "tls.example.com", port: "443",
+    const report = { version: "3.2.4", clientProblem1: [{ id: "engine_problem", severity: "WARN",
+      finding: "No GOST engine support" }], scanResult: [{ targetHost: "tls.example.com", port: "443",
       protocols: [{ id: "TLS1_3", severity: "OK", finding: "offered" }],
       vulnerabilities: [{ id: "heartbleed", severity: "HIGH", finding: "affected" }] }] };
     const parsed = parseTestsslReport({ ...base, rawReport: report });
-    expect(parsed.results.map(item => item.outcome)).toEqual(["passed", "failed"]);
+    expect(parsed.results.map(item => item.outcome)).toEqual(["passed", "failed", "not-tested"]);
     expect(parsed.findings).toHaveLength(1);
+    expect(parsed.coverage.at(-1)).toMatchObject({ ruleId: "OWERVA-TLS-ENGINE_PROBLEM", outcome: "not-tested" });
     expect(() => parseTestsslReport({ ...base, rawReport: { ...report,
       scanResult: [{ targetHost: "other.example.com", port: "443", protocols: report.scanResult[0]!.protocols }] } })).toThrow();
     expect(() => parseTestsslReport({ ...base, rawReport: { ...report,

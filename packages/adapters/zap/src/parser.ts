@@ -500,6 +500,13 @@ export function parseTestsslReport(
 
   if (rawObject && typeof rawObject === "object" && !Array.isArray(rawObject)) {
     const structured = rawObject as Record<string, unknown>;
+    const clientProblems: unknown[] = [];
+    for (const [key, value] of Object.entries(structured)) {
+      if (!/^clientProblem\d+$/.test(key)) continue;
+      if (!Array.isArray(value))
+        throw new TestsslReportParseError(`Invalid testssl scanner diagnostic section: ${key}`);
+      clientProblems.push(...value);
+    }
     if (Array.isArray(structured.scanResult) && structured.scanResult.some(item =>
       item && typeof item === "object" && !Array.isArray(item) && "targetHost" in item)) {
       const target = new URL(input.targetUrl);
@@ -521,7 +528,9 @@ export function parseTestsslReport(
       }
       if (entries.length === 0)
         throw new TestsslReportParseError("Structured testssl report has no completed checks");
-      rawObject = { ...structured, scanResult: entries };
+      rawObject = { ...structured, scanResult: [...entries, ...clientProblems] };
+    } else if (clientProblems.length > 0 && Array.isArray(structured.scanResult)) {
+      rawObject = { ...structured, scanResult: [...structured.scanResult, ...clientProblems] };
     }
   }
 

@@ -1,6 +1,6 @@
 export const ZAP_ADAPTER_VERSION = "1.0.0";
 export const ZAP_REPORT_PARSER_VERSION = "1.0.0";
-export const TESTSSL_PARSER_VERSION = "1.0.0";
+export const TESTSSL_PARSER_VERSION = "1.0.1";
 
 export interface PinnedExternalTool {
   readonly id: "zap" | "testssl";
