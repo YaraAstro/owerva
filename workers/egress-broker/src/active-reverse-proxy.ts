@@ -107,8 +107,11 @@ export function createActiveReverseProxy(options: ActiveProxyOptions & {
   readonly tlsKey: Buffer;
   readonly tlsCert: Buffer;
 }): HttpsServer {
-  return https.createServer({ key: options.tlsKey, cert: options.tlsCert },
+  const server = https.createServer({ key: options.tlsKey, cert: options.tlsCert },
     createActiveRequestHandler(options));
+  server.on("connect", (_request, socket) => socket.destroy());
+  server.on("upgrade", (_request, socket) => socket.destroy());
+  return server;
 }
 
 /** The internal reverse proxy delegates each request to the broker's per-job approval gate. */
