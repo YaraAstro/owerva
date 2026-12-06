@@ -651,6 +651,22 @@ export async function runZapAudit(
     };
   }
 
+  // The generic scanner runner can select a named network, but cannot prove
+  // that network has broker-only egress. A plan approval is not that proof.
+  // Live active execution must enter through a separately verified contained
+  // runner; until then, do not let this API launch ZAP against a remote site.
+  if (requestedMode === "active-scan" && config.scope.mode !== "fixture") {
+    const reason = "Live ZAP active scanning requires a verified broker-only worker network";
+    return {
+      outcome: "not-tested",
+      denied: true,
+      code: "ACTIVE_CONTAINMENT_UNVERIFIED",
+      reason,
+      unavailableScans: [{ scanner: "zap", mode: requestedMode, status: "not-tested", reason }],
+      cleanupCompleted: true,
+    };
+  }
+
   const baseScratch = path.resolve(
     scratchRoot ?? path.join(os.tmpdir(), "owerva-zap-scratch"),
   );

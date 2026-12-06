@@ -113,6 +113,33 @@ function makeFixtureConfig(
 }
 
 describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
+  it("refuses a remote active plan at execution without a verified contained runner", async () => {
+    const config = loadConfigFromString(JSON.stringify({ version: 1, profile: "standard",
+      target: { baseUrl: "https://staging.example.com/good" },
+      scope: { mode: "staging", allowedOrigins: ["https://staging.example.com"] },
+    }), { format: "json" }).config;
+    const approval = makeApproval({ environment: "staging",
+      allowedOrigins: ["https://staging.example.com"], allowedPaths: ["/good"],
+      allowedModes: ["active-scan"], reviewer: {
+        reviewerId: "sec-reviewer-1", status: "approved",
+        reviewedAt: new Date().toISOString(), writtenApprovalRef: "REV-STG-ACTIVE",
+        approvedModes: ["active-scan"], approvedEgress: true,
+      } });
+    let launched = false;
+    const result = await runZapAudit({ runId: "run-active-gate", jobId: "job-active-gate",
+      config, approval, requestedMode: "active-scan", deeperScanningEnabled: true,
+      requiresExternalEgress: true,
+      policy: createScopePolicy(config, { allowNonFixtureModes: true }),
+      budget: new BudgetTracker(config.scope),
+      environment: { browser: "chromium", viewport: { width: 375, height: 812 } },
+      runtime: "podman", networkName: "untrusted_exec_net",
+      processRunner: async () => { launched = true; throw new Error("unexpected scanner launch"); },
+      recordEvidence: async () => { throw new Error("unexpected evidence export"); },
+    });
+    expect(result).toMatchObject({ outcome: "not-tested", denied: true,
+      code: "ACTIVE_CONTAINMENT_UNVERIFIED", cleanupCompleted: true });
+    expect(launched).toBe(false);
+  });
   it("normalizes structured testssl endpoint sections and rejects empty or off-target reports", () => {
     const base = { runId: "tls-structured", targetId: "https://tls.example.com/",
       targetUrl: "https://tls.example.com/", evidenceIds: [],
