@@ -44,9 +44,10 @@ function parseRegistration(raw: unknown): { job: Job; approval: ApprovalRecord; 
 }
 
 function isTlsClientHello(packet: Buffer | undefined): packet is Buffer {
-  if (!packet || packet.length < 5 || packet.length > 16_384) return false;
+  if (!packet || packet.length < 6 || packet.length > 20_000) return false;
   const recordLength = packet.readUInt16BE(3);
   return packet[0] === 0x16 && packet[1] === 0x03 && packet[2]! <= 0x04 &&
+    packet[5] === 0x01 &&
     recordLength > 0 && recordLength <= 16_384;
 }
 
@@ -88,6 +89,7 @@ export function createTlsConnectBroker(options: TlsConnectBrokerOptions): http.S
           throw new Error("TLS DNS contained a forbidden address");
       }
       // Recheck after the asynchronous lookup, then reserve before dialing.
+      stage = "authority-or-budget";
       if (connections >= Math.min(MAX_CONNECTIONS, job.config.scope.maxRequests) ||
           active >= MAX_CONCURRENT ||
           Date.now() - started >= Math.min(MAX_DURATION_MS, job.config.scope.maxDurationMs))
@@ -136,7 +138,9 @@ export function createTlsConnectBroker(options: TlsConnectBrokerOptions): http.S
   server.on("clientError", (error, socket) => {
     const packet = (error as Error & { rawPacket?: Buffer }).rawPacket;
     if (!isTlsClientHello(packet)) {
-      process.stderr.write("TLS_EVENT:http-parse-error\n");
+      const packetClass = packet?.[0] === 0x80 ? "sslv2-record" :
+        packet?.[0] === 0x16 ? "tls-record-rejected" : "other-record";
+      process.stderr.write(`TLS_EVENT:${packetClass}\n`);
       socket.destroy();
       return;
     }

@@ -54,6 +54,10 @@ On a disposable internal Podman network, the pinned testssl image resolved and o
 
 The full workspace build passed after this integration. The combined T31/T32 focused suite passed 5 files and 26 tests. The original T31 TLS artifact is preserved as historical output; use the reclassified report for its corrected `not-tested` interpretation.
 
+The TLS broker has since gained a raw ClientHello path on its private scanner listener. It validates the first TLS record, reloads the job approval, rechecks DNS/IP and budgets, and dials only the approved target's numeric address. Fixture sockets verify relay, rejection of unrelated raw bytes and mixed private DNS, and a concurrent lookup where only one approved connection may dial. The broker and CLI compile and the 13 focused T31 tests pass. A live Podman validation and useful TLS report are still required. An attempted offline Podman inspection was rejected by automatic approval review due to a usage limit; the action did not execute. The local bundle includes the new compiled module for the next image build.
+
+Podman access later returned and the rebuilt-image owner-site run saved `artifacts/tls-contained-f7102683b2.json`. It exited 1 with one `not-tested` raw-socket limitation, zero findings, and a valid evidence hash. The broker logged a successful approved CONNECT/upstream connection but no raw ClientHello admission; the HTTP parse error therefore needs a safe packet-type classification before changing raw-relay handling. The temporary scanner containers and networks were removed. This retry does not establish useful target TLS coverage.
+
 ## T32 context
 
 The owner supplied an admin login URL. Anonymous GET requests to `/admin`, `/admin/dashboard`, `/admin/products`, and `/admin/orders` each returned HTTP 307 to `/admin/login`; the login page returned HTTP 200. These are anonymous observations only. Authenticated role behavior and disposable writes remain unverified. A password posted in chat was not used or saved; the owner was asked to rotate it and prepare a disposable test credential outside chat.

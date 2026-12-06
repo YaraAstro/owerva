@@ -94,7 +94,7 @@ export async function runContainedTlsScan(configFile: string, approvalFile: stri
     });
     const brokerLog = await podman(["logs", brokerName], true);
     const brokerEvents = [...new Set((brokerLog.stdout + brokerLog.stderr)
-      .match(/TLS_EVENT:(tcp-accepted|http-parse-error|connect-received|upstream-connected|upstream-error|method-denied|denied-registration|denied-authority-or-budget|denied-dns|denied-dial)/g) ?? [])]
+      .match(/TLS_EVENT:(tcp-accepted|raw-tls-received|sslv2-record|tls-record-rejected|other-record|connect-received|upstream-connected|upstream-error|method-denied|denied-registration|denied-authority-or-budget|denied-dns|denied-dial)/g) ?? [])]
       .map(line => line.split(":")[1]);
     const outputPath = path.join(artifactRoot, `tls-contained-${suffix}.json`);
     await writeFile(outputPath, JSON.stringify({
