@@ -8,6 +8,8 @@ type AuthSpec = {
   loginPath: string;
   protectedPaths: string[];
   accountRef: string;
+  authEndpoint: string;
+  authBodyProfile: "supabase-password-json" | "password-json";
 };
 
 function safePath(value: unknown): value is string {
@@ -18,12 +20,22 @@ function safePath(value: unknown): value is string {
 function parseSpec(input: unknown): AuthSpec {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid auth spec");
   const spec = input as Record<string, unknown>;
-  if (Object.keys(spec).sort().join(",") !== "accountRef,loginPath,protectedPaths" ||
+  if (Object.keys(spec).sort().join(",") !== "accountRef,authBodyProfile,authEndpoint,loginPath,protectedPaths" ||
       !safePath(spec.loginPath) || !Array.isArray(spec.protectedPaths) ||
       spec.protectedPaths.length < 1 || spec.protectedPaths.length > 3 ||
       !spec.protectedPaths.every(safePath) ||
-      typeof spec.accountRef !== "string" || !/^[a-zA-Z0-9._-]{3,64}$/.test(spec.accountRef))
+      typeof spec.accountRef !== "string" || !/^[a-zA-Z0-9._-]{3,64}$/.test(spec.accountRef) ||
+      !["supabase-password-json", "password-json"].includes(String(spec.authBodyProfile)))
     throw new Error("Invalid auth spec");
+  let endpoint: URL;
+  try { endpoint = new URL(String(spec.authEndpoint)); }
+  catch { throw new Error("Invalid auth endpoint"); }
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.hash ||
+      endpoint.toString() !== spec.authEndpoint ||
+      (spec.authBodyProfile === "supabase-password-json" &&
+        (!endpoint.hostname.endsWith(".supabase.co") || endpoint.pathname !== "/auth/v1/token" ||
+         endpoint.search !== "?grant_type=password")))
+    throw new Error("Invalid auth endpoint");
   return spec as AuthSpec;
 }
 
@@ -46,6 +58,8 @@ export async function runAuthReadJob() {
       hashApprovalRecord(approval) !== job.approvalSnapshot.approvalDigest)
     throw new Error("Unapproved authenticated read job");
   const origin = new URL(job.config.target.baseUrl).origin;
+  if (!job.config.scope.allowedOrigins.includes(new URL(spec.authEndpoint).origin))
+    throw new Error("Auth endpoint outside job scope");
   for (const path of [spec.loginPath, ...spec.protectedPaths]) {
     const check = evaluateApproval({
       approval: job.approvalSnapshot,
@@ -71,6 +85,7 @@ export async function runAuthReadJob() {
     budget: new BudgetTracker(job.config.scope),
     brokerFetch: createBrokerTransport(brokerUrl, job.jobId, token),
     allowAuthLogin: true,
+    authPostUrl: spec.authEndpoint,
   };
   const loginUrl = new URL(spec.loginPath, origin).toString();
   const anonymous = [];
@@ -98,32 +113,55 @@ export async function runAuthReadJob() {
   let authStep = "open-login";
   let authPostAttempts = 0;
   let authPostStatus: number | null = null;
-  const approvedAuthOrigins = job.config.scope.allowedOrigins.filter(value => {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.hostname.endsWith(".supabase.co");
-  });
-  if (approvedAuthOrigins.length !== 1) throw new Error("Expected one approved auth origin");
+  let firstPartyScriptsRequested = 0;
+  let firstPartyScriptsLoaded = 0;
+  let firstPartyScriptsHttpError = 0;
+  let firstPartyScriptsFailed = 0;
+  let submitButtonVisible: boolean | null = null;
+  let submitButtonEnabled: boolean | null = null;
+  let submitClickCompleted = false;
   const authenticated = await runApprovedBrowserSession({
     run: async page => {
+      const isFirstPartyScript = (raw: string, resourceType: string) => {
+        try { return resourceType === "script" && new URL(raw).origin === origin; }
+        catch { return false; }
+      };
       const isApprovedAuthPost = (raw: string, method: string) => {
         try { const url = new URL(raw); return method === "POST" &&
-          url.origin === approvedAuthOrigins[0] && url.pathname === "/auth/v1/token" &&
-          url.searchParams.get("grant_type") === "password"; }
+          url.toString() === spec.authEndpoint; }
         catch { return false; }
       };
       page.on("request", request => {
         if (isApprovedAuthPost(request.url(), request.method())) authPostAttempts += 1;
+        if (isFirstPartyScript(request.url(), request.resourceType())) firstPartyScriptsRequested += 1;
       });
       page.on("response", response => {
         if (isApprovedAuthPost(response.url(), response.request().method())) authPostStatus = response.status();
+        if (isFirstPartyScript(response.url(), response.request().resourceType())) {
+          if (response.status() >= 400) firstPartyScriptsHttpError += 1;
+          else firstPartyScriptsLoaded += 1;
+        }
+      });
+      page.on("requestfailed", request => {
+        if (isFirstPartyScript(request.url(), request.resourceType())) firstPartyScriptsFailed += 1;
       });
       await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
       authStep = "fill-email";
       await page.locator('input[type="email"]').fill(email);
       authStep = "fill-password";
       await page.locator('input[type="password"]').fill(password);
+      const submitButton = page.locator('button[type="submit"]');
+      submitButtonVisible = await submitButton.isVisible();
+      submitButtonEnabled = await submitButton.isEnabled();
+      // A non-hydrated form must never fall back to a native GET with credentials.
+      await submitButton.evaluate(button => {
+        const form = button.closest("form");
+        if (!form) throw new Error("Login submit button has no form");
+        form.addEventListener("submit", event => event.preventDefault());
+      });
       authStep = "submit-login";
-      await page.locator('button[type="submit"]').click({ timeout: 20_000 });
+      await submitButton.click({ timeout: 20_000, noWaitAfter: true });
+      submitClickCompleted = true;
       authStep = "await-post-login";
       await page.waitForURL(url => url.pathname !== spec.loginPath, { timeout: 20_000 });
       const checks = [];
@@ -148,6 +186,9 @@ export async function runAuthReadJob() {
   if (authenticated.outcome !== "completed") return { outcome: authenticated.outcome, phase: "authenticated",
     step: authStep, interceptedRequests: authenticated.interceptedRequests,
     authPostAttempts, authPostStatus,
+    firstPartyScriptsRequested, firstPartyScriptsLoaded,
+    firstPartyScriptsHttpError, firstPartyScriptsFailed,
+    submitButtonVisible, submitButtonEnabled, submitClickCompleted,
     failureCategory,
     pageErrorCount: authenticated.pageErrors?.length ?? 0,
     reason: "Authenticated journey did not complete" };

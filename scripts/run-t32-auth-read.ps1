@@ -78,7 +78,8 @@ try {
 
   node apps/cli/dist/index.js scan-auth-read --config $configFile --approval $approvalFile `
     --credential-file $credentialFile --account-ref $accountRef `
-    --login-path /admin/login --protected-path /admin /admin/products
+    --login-path /admin/login --auth-endpoint "$authOrigin/auth/v1/token?grant_type=password" `
+    --auth-body-profile supabase-password-json --protected-path /admin /admin/products
   if ($LASTEXITCODE -ne 0) { throw "Contained check ended with exit code $LASTEXITCODE" }
 } finally {
   Remove-Item -LiteralPath $credentialFile -Force -ErrorAction SilentlyContinue

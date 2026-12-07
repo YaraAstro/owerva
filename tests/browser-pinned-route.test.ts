@@ -66,6 +66,16 @@ describe("non-fixture browser route containment", () => {
     expect(otherPost.abort).toHaveBeenCalled();
     expect(brokerFetch).toHaveBeenCalledTimes(1);
   });
+  it("blocks a native login-form GET carrying credentials before broker egress", async () => {
+    const route = routeFor("https://example.com/admin/login?email=admin%40example.test&password=fixture-only-secret");
+    const brokerFetch = vi.fn();
+    const blocked = vi.fn();
+    await fulfillPinnedBrowserRoute(route as never, policy, budget(),
+      async () => [], blocked, undefined, brokerFetch, true);
+    expect(route.abort).toHaveBeenCalled();
+    expect(brokerFetch).not.toHaveBeenCalled();
+    expect(blocked).toHaveBeenCalledWith("Credential-bearing GET denied during authenticated login");
+  });
   it("uses the validated pinned address and passes the response to the browser", async () => {
     const route = routeFor("https://example.com/");
     const transport = vi.fn(async () => ({

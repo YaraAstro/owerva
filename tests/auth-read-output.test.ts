@@ -30,17 +30,29 @@ describe("T32 authenticated read output boundary", () => {
     const output = projectAuthReadResult({ outcome: "not-tested", phase: "authenticated",
       step: "await-post-login", failureCategory: "transport", interceptedRequests: 24,
       authPostAttempts: 1, authPostStatus: 400,
+      firstPartyScriptsRequested: 5, firstPartyScriptsLoaded: 3,
+      firstPartyScriptsHttpError: 1, firstPartyScriptsFailed: 1, pageErrorCount: 2,
+      submitButtonVisible: true, submitButtonEnabled: true, submitClickCompleted: false,
       reason: "fixture-secret", token: "fixture-secret" }, "admin-test", ["/admin"]);
     expect(JSON.stringify(output)).not.toContain("fixture-secret");
     expect(output).toMatchObject({ outcome: "not-tested", phase: "authenticated",
       failureCategory: "transport", interceptedRequests: 24,
-      authPostAttempts: 1, authPostStatus: 400 });
+      authPostAttempts: 1, authPostStatus: 400,
+      firstPartyScriptsRequested: 5, firstPartyScriptsLoaded: 3,
+      firstPartyScriptsHttpError: 1, firstPartyScriptsFailed: 1, pageErrorCount: 2,
+      submitButtonVisible: true, submitButtonEnabled: true, submitClickCompleted: false });
   });
 
   it("drops malformed auth POST telemetry", () => {
     const output = projectAuthReadResult({ outcome: "scanner-error", phase: "authenticated",
-      authPostAttempts: 101, authPostStatus: "200", body: "fixture-secret" }, "admin-test", ["/admin"]);
+      authPostAttempts: 101, authPostStatus: "200",
+      firstPartyScriptsRequested: "4", firstPartyScriptsLoaded: -1,
+      firstPartyScriptsFailed: 1001, pageErrorCount: "fixture-secret",
+      body: "fixture-secret" }, "admin-test", ["/admin"]);
     expect(output).toMatchObject({ authPostAttempts: undefined, authPostStatus: null });
+    expect(output).toMatchObject({ firstPartyScriptsRequested: undefined,
+      firstPartyScriptsLoaded: undefined, firstPartyScriptsFailed: undefined,
+      pageErrorCount: undefined });
     expect(JSON.stringify(output)).not.toContain("fixture-secret");
   });
 

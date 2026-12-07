@@ -327,12 +327,15 @@ program
   .requiredOption("--credential-file <file>", "Local JSON containing email and password; never put secrets on the command line")
   .requiredOption("--account-ref <ref>", "Approved test account reference")
   .requiredOption("--login-path <path>", "Login path")
+  .requiredOption("--auth-endpoint <url>", "Exact approved HTTPS password POST URL")
+  .option("--auth-body-profile <profile>", "supabase-password-json or password-json", "supabase-password-json")
   .requiredOption("--protected-path <path...>", "One to three protected read-only paths")
-  .action(async (opts: { config: string; approval: string; credentialFile: string; accountRef: string; loginPath: string; protectedPath: string[] }) => {
+  .action(async (opts: { config: string; approval: string; credentialFile: string; accountRef: string; loginPath: string; authEndpoint: string; authBodyProfile: string; protectedPath: string[] }) => {
     try {
       const { runAuthReadScan } = await import("./auth-read.js");
       const result = await runAuthReadScan(opts.config, opts.approval, opts.credentialFile,
-        opts.accountRef, opts.loginPath, opts.protectedPath);
+        opts.accountRef, opts.loginPath, opts.protectedPath,
+        opts.authEndpoint, opts.authBodyProfile);
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       if (result.outcome !== "completed") process.exitCode = EXIT_CODES.INFRA_OR_INCOMPLETE;
     } catch (err) {

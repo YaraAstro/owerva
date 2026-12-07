@@ -16,17 +16,25 @@ export function projectAuthReadResult(output: Record<string, unknown>, accountRe
     const steps = ["open-login", "fill-email", "fill-password", "submit-login", "await-post-login", "read-protected"];
     const categories = ["rate-limit", "transport", "duration-budget", "scope",
       "browser-dns", "browser-connection-reset", "browser-timeout", "not-tested", "scanner-error"];
+    const boundedCount = (raw: unknown, max = 1000) => Number.isSafeInteger(raw) &&
+      Number(raw) >= 0 && Number(raw) <= max ? Number(raw) : undefined;
     return {
       outcome: output.outcome,
       phase: phases.includes(String(output.phase)) ? output.phase : "unknown",
       step: steps.includes(String(output.step)) ? output.step : undefined,
       failureCategory: categories.includes(String(output.failureCategory)) ? output.failureCategory : "unknown",
-      interceptedRequests: Number.isSafeInteger(output.interceptedRequests) &&
-        Number(output.interceptedRequests) >= 0 && Number(output.interceptedRequests) <= 1000
-        ? output.interceptedRequests : undefined,
-      authPostAttempts: Number.isSafeInteger(output.authPostAttempts) &&
-        Number(output.authPostAttempts) >= 0 && Number(output.authPostAttempts) <= 100
-        ? output.authPostAttempts : undefined,
+      interceptedRequests: boundedCount(output.interceptedRequests),
+      authPostAttempts: boundedCount(output.authPostAttempts, 100),
+      firstPartyScriptsRequested: boundedCount(output.firstPartyScriptsRequested),
+      firstPartyScriptsLoaded: boundedCount(output.firstPartyScriptsLoaded),
+      firstPartyScriptsHttpError: boundedCount(output.firstPartyScriptsHttpError),
+      firstPartyScriptsFailed: boundedCount(output.firstPartyScriptsFailed),
+      pageErrorCount: boundedCount(output.pageErrorCount),
+      submitButtonVisible: typeof output.submitButtonVisible === "boolean"
+        ? output.submitButtonVisible : null,
+      submitButtonEnabled: typeof output.submitButtonEnabled === "boolean"
+        ? output.submitButtonEnabled : null,
+      submitClickCompleted: output.submitClickCompleted === true,
       authPostStatus: Number.isInteger(output.authPostStatus) &&
         Number(output.authPostStatus) >= 100 && Number(output.authPostStatus) <= 599
         ? output.authPostStatus : null,
@@ -61,6 +69,7 @@ export function projectAuthReadResult(output: Record<string, unknown>, accountRe
 export async function runAuthReadScan(
   configFile: string, approvalFile: string, credentialFile: string,
   accountRef: string, loginPath: string, protectedPaths: string[],
+  authEndpoint: string, authBodyProfile: string,
 ) {
   const config = (await loadConfigFile(configFile)).config;
   const approval = ApprovalRecord.parse(JSON.parse(await readFile(approvalFile, "utf8")));
@@ -87,13 +96,17 @@ export async function runAuthReadScan(
     });
     if (!check.allowed) throw new ConfigValidationError(`${check.code}: ${check.reason}`);
   }
-  const authOrigins = config.scope.allowedOrigins.filter(origin => {
-    const url = new URL(origin);
-    return url.protocol === "https:" && url.hostname.endsWith(".supabase.co");
-  });
-  if (authOrigins.length !== 1)
-    throw new ConfigValidationError("Authenticated read requires exactly one scoped HTTPS Supabase auth origin");
-  const tokenUrl = new URL("/auth/v1/token?grant_type=password", authOrigins[0]);
+  let tokenUrl: URL;
+  try { tokenUrl = new URL(authEndpoint); }
+  catch { throw new ConfigValidationError("Invalid authentication endpoint URL"); }
+  if (tokenUrl.protocol !== "https:" || tokenUrl.username || tokenUrl.password || tokenUrl.hash ||
+      !config.scope.allowedOrigins.includes(tokenUrl.origin) ||
+      !["supabase-password-json", "password-json"].includes(authBodyProfile) ||
+      (authBodyProfile === "supabase-password-json" &&
+        (!tokenUrl.hostname.endsWith(".supabase.co") ||
+         tokenUrl.pathname !== "/auth/v1/token" ||
+         tokenUrl.search !== "?grant_type=password")))
+    throw new ConfigValidationError("Authentication endpoint/profile must be exact, HTTPS, and scoped");
   for (const method of ["OPTIONS", "POST"] as const) {
     const check = evaluateApproval({ approval, targetUrl: tokenUrl.toString(),
       environment: "staging", requestedMode: "authenticated-read",
@@ -127,7 +140,8 @@ export async function runAuthReadScan(
     const token = randomBytes(32).toString("base64url");
     await writeFile(path.join(jobDir, "registration.json"), JSON.stringify({
       job, liveApproval: approval,
-      authSpec: { loginPath, protectedPaths, accountRef },
+      authSpec: { loginPath, protectedPaths, accountRef,
+        authEndpoint: tokenUrl.toString(), authBodyProfile },
       tokenSha256: createHash("sha256").update(token).digest("hex"),
     }), { mode: 0o600 });
     await writeFile(path.join(jobDir, "token"), token, { mode: 0o600 });
@@ -157,12 +171,25 @@ export async function runAuthReadScan(
     if (!line) throw new Error("Authenticated worker produced no result");
     const output = JSON.parse(line) as Record<string, unknown>;
     if (worker.code !== 0) throw new Error("Authenticated worker failed");
-    return projectAuthReadResult(output, accountRef, protectedPaths);
+    const projected = projectAuthReadResult(output, accountRef, protectedPaths);
+    const outputPath = path.join(artifactRoot, `auth-read-${suffix}.json`);
+    await writeFile(outputPath, JSON.stringify({
+      runId: job.runId, approvalId: approval.approvalId,
+      targetOrigin: target.origin, result: projected,
+    }, null, 2), { flag: "wx", mode: 0o600 });
+    return { ...projected, outputPath };
   } finally {
     await podman(["rm", "-f", browserName], true).catch(() => {});
     if (brokerCreated) await podman(["rm", "-f", brokerName], true).catch(() => {});
     if (externalCreated) await podman(["network", "rm", externalNet], true).catch(() => {});
     if (internalCreated) await podman(["network", "rm", internalNet], true).catch(() => {});
     if (path.dirname(jobDir) === artifactRoot) await rm(jobDir, { recursive: true, force: true });
+    const [containers, networks] = await Promise.all([
+      podman(["ps", "-a", "--format", "{{.Names}}"], true),
+      podman(["network", "ls", "--format", "{{.Name}}"], true),
+    ]);
+    if (containers.code !== 0 || networks.code !== 0 ||
+        containers.stdout.includes(suffix) || networks.stdout.includes(suffix))
+      throw new Error("Authenticated read cleanup could not be verified; inspect Podman resources before retrying");
   }
 }

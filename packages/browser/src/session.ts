@@ -111,6 +111,8 @@ export interface BrowserSessionScope {
   readonly brokerFetch?: BrokerFetch;
   /** Only for a separately approved authenticated-read browser job. */
   readonly allowAuthLogin?: boolean;
+  /** The sole approved credential POST URL for this browser job. */
+  readonly authPostUrl?: string;
   readonly chromiumSandbox?: boolean;
   readonly browserLauncher?: BrowserLauncher;
 }
@@ -287,14 +289,19 @@ export async function fulfillPinnedBrowserRoute(
   transport?: PinnedTransport,
   brokerFetch?: BrokerFetch,
   allowAuthLogin = false,
+  authPostUrl?: string,
 ): Promise<void> {
   const request = route.request();
   const method = request.method();
   const url = new URL(request.url());
+  if (allowAuthLogin && method === "GET" &&
+      [...url.searchParams.keys()].some(key => /^(?:email|password|passwd|pass|secret|token|access_token|refresh_token)$/i.test(key))) {
+    onBlock("Credential-bearing GET denied during authenticated login");
+    await route.abort("blockedbyclient").catch(() => {});
+    return;
+  }
   const isAuthLogin = method === "POST" && allowAuthLogin && Boolean(brokerFetch) &&
-    url.protocol === "https:" && url.hostname.endsWith(".supabase.co") &&
-    url.pathname === "/auth/v1/token" && url.searchParams.size === 1 &&
-    url.searchParams.get("grant_type") === "password";
+    typeof authPostUrl === "string" && url.toString() === authPostUrl;
   const requestBody = isAuthLogin ? request.postDataBuffer() : null;
   if ((method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && !isAuthLogin) ||
       (isAuthLogin && (!requestBody || requestBody.length > 4_096))) {
@@ -433,6 +440,10 @@ function sanitizeUrlForTelemetry(rawUrl: string): string {
     const parsed = new URL(rawUrl);
     parsed.username = "";
     parsed.password = "";
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (/^(?:email|password|passwd|pass|secret|token|access_token|refresh_token|api_key|apikey)$/i.test(key))
+        parsed.searchParams.set(key, "[REDACTED]");
+    }
     return sanitizeTelemetryText(parsed.toString());
   } catch {
     return sanitizeTelemetryText(rawUrl);
@@ -1240,6 +1251,7 @@ async function attachScopeRouteHandler(
   transport?: PinnedTransport,
   brokerFetch?: BrokerFetch,
   allowAuthLogin = false,
+  authPostUrl?: string,
   onIntercept?: () => void,
 ): Promise<void> {
   await context.route("**/*", async (route) => {
@@ -1284,6 +1296,7 @@ async function attachScopeRouteHandler(
         transport,
         brokerFetch,
         allowAuthLogin,
+        authPostUrl,
       );
       return;
     }
@@ -1511,6 +1524,7 @@ export async function runApprovedBrowserSession<T>(
       scope.transport,
       scope.brokerFetch,
       scope.allowAuthLogin,
+      scope.authPostUrl,
       () => { interceptedRequests += 1; },
     );
 
