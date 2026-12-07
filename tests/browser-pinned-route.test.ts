@@ -54,7 +54,7 @@ describe("non-fixture browser route containment", () => {
 
     const allowed = routeFor(target, "POST", body);
     await fulfillPinnedBrowserRoute(allowed as never, authPolicy, budget(),
-      async () => [], vi.fn(), undefined, brokerFetch, true);
+      async () => [], vi.fn(), undefined, brokerFetch, true, target);
     expect(brokerFetch).toHaveBeenCalledWith(expect.objectContaining({
       method: "POST", body,
     }));
@@ -62,7 +62,7 @@ describe("non-fixture browser route containment", () => {
 
     const otherPost = routeFor("https://project.supabase.co/rest/v1/store_admins", "POST", body);
     await fulfillPinnedBrowserRoute(otherPost as never, authPolicy, budget(),
-      async () => [], vi.fn(), undefined, brokerFetch, true);
+      async () => [], vi.fn(), undefined, brokerFetch, true, target);
     expect(otherPost.abort).toHaveBeenCalled();
     expect(brokerFetch).toHaveBeenCalledTimes(1);
   });
@@ -75,6 +75,21 @@ describe("non-fixture browser route containment", () => {
     expect(route.abort).toHaveBeenCalled();
     expect(brokerFetch).not.toHaveBeenCalled();
     expect(blocked).toHaveBeenCalledWith("Credential-bearing GET denied during authenticated login");
+  });
+  it("relays a generic login POST only to the exact declared endpoint", async () => {
+    const target = "https://example.com/session";
+    const body = Buffer.from('{"email":"admin@example.test","password":"fixture-only-secret"}');
+    const brokerFetch = vi.fn(async () => ({ status: 200,
+      headers: { "content-type": "application/json" }, body: Buffer.from("{}") }));
+    const allowed = routeFor(target, "POST", body);
+    await fulfillPinnedBrowserRoute(allowed as never, policy, budget(),
+      async () => [], vi.fn(), undefined, brokerFetch, true, target);
+    expect(allowed.fulfill).toHaveBeenCalled();
+    const other = routeFor("https://example.com/session/", "POST", body);
+    await fulfillPinnedBrowserRoute(other as never, policy, budget(),
+      async () => [], vi.fn(), undefined, brokerFetch, true, target);
+    expect(other.abort).toHaveBeenCalled();
+    expect(brokerFetch).toHaveBeenCalledTimes(1);
   });
   it("uses the validated pinned address and passes the response to the browser", async () => {
     const route = routeFor("https://example.com/");

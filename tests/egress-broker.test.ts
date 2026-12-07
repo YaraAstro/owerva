@@ -126,7 +126,11 @@ function authRegistration() {
   });
   const token = randomBytes(32).toString("base64url");
   return { job, tokenSha256: createHash("sha256").update(token).digest("hex"),
-    liveApproval: approval, token };
+    liveApproval: approval, token,
+    authSpec: { accountRef: "test-admin", loginPath: "/admin/login",
+      protectedPaths: ["/admin"],
+      authEndpoint: "https://project.supabase.co/auth/v1/token?grant_type=password",
+      authBodyProfile: "supabase-password-json" } };
 }
 
 function activeRegistration() {
@@ -334,6 +338,38 @@ describe("T30 egress broker boundary", () => {
     const replay = await send("https://project.supabase.co/auth/v1/token?grant_type=password");
     expect(replay.status).toBe(403);
     expect(JSON.stringify(await replay.json())).not.toContain("fixture-only-secret");
+    expect(calls).toBe(1);
+  });
+  it("limits a generic JSON login to its exact registered HTTPS endpoint and two fields", async () => {
+    const base = authRegistration();
+    const record = { ...base, authSpec: { ...base.authSpec,
+      authEndpoint: "https://staging.example.com/session",
+      authBodyProfile: "password-json" as const } };
+    let calls = 0;
+    const broker = createEgressBroker({
+      loadRegistration: async () => record,
+      resolver: async () => [{ address: "93.184.215.14", family: 4 }],
+      transport: async () => { calls += 1; return { status: 200,
+        headers: { "content-type": "application/json" }, body: Buffer.from("{}") }; },
+    });
+    servers.push(broker);
+    await new Promise<void>(resolve => broker.listen(0, "127.0.0.1", resolve));
+    const bound = broker.address();
+    if (!bound || typeof bound === "string") throw new Error("No broker port");
+    const endpoint = `http://127.0.0.1:${bound.port}/v1/fetch`;
+    const send = (url: string, fields: Record<string, unknown>) => fetch(endpoint, {
+      method: "POST", headers: { authorization: `Bearer ${record.token}`,
+        "content-type": "application/json" },
+      body: JSON.stringify({ jobId: record.job.jobId, url, method: "POST",
+        headers: { "content-type": "application/json" },
+        bodyBase64: Buffer.from(JSON.stringify(fields)).toString("base64") }),
+    });
+    const fields = { email: "admin@example.test", password: "fixture-only-secret" };
+    expect((await send("https://staging.example.com/other", fields)).status).toBe(403);
+    expect((await send(record.authSpec.authEndpoint,
+      { ...fields, gotrue_meta_security: {} })).status).toBe(403);
+    expect((await send(record.authSpec.authEndpoint, fields)).status).toBe(200);
+    expect((await send(record.authSpec.authEndpoint, fields)).status).toBe(403);
     expect(calls).toBe(1);
   });
   it("allows the registered job and denies another token, path, and request after budget exhaustion", async () => {

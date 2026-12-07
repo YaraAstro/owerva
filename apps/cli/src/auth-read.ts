@@ -13,9 +13,9 @@ export function projectAuthReadResult(output: Record<string, unknown>, accountRe
     throw new Error("Authenticated worker result malformed");
   if (output.outcome !== "completed") {
     const phases = ["anonymous", "authenticated"];
-    const steps = ["open-login", "fill-email", "fill-password", "submit-login", "await-post-login", "read-protected"];
+    const steps = ["open-login", "await-login-load", "fill-email", "fill-password", "submit-login", "await-post-login", "read-protected"];
     const categories = ["rate-limit", "transport", "duration-budget", "scope",
-      "browser-dns", "browser-connection-reset", "browser-timeout", "not-tested", "scanner-error"];
+      "browser-dns", "browser-connection-reset", "browser-timeout", "form-invalid", "not-tested", "scanner-error"];
     const boundedCount = (raw: unknown, max = 1000) => Number.isSafeInteger(raw) &&
       Number(raw) >= 0 && Number(raw) <= max ? Number(raw) : undefined;
     return {
@@ -35,6 +35,24 @@ export function projectAuthReadResult(output: Record<string, unknown>, accountRe
       submitButtonEnabled: typeof output.submitButtonEnabled === "boolean"
         ? output.submitButtonEnabled : null,
       submitClickCompleted: output.submitClickCompleted === true,
+      submitEventObserved: typeof output.submitEventObserved === "boolean"
+        ? output.submitEventObserved : null,
+      loginFormBusyAfterClick: typeof output.loginFormBusyAfterClick === "boolean"
+        ? output.loginFormBusyAfterClick : null,
+      loginAlertVisible: typeof output.loginAlertVisible === "boolean"
+        ? output.loginAlertVisible : null,
+      loginLoadObserved: output.loginLoadObserved === true,
+      formValidBeforeClick: typeof output.formValidBeforeClick === "boolean"
+        ? output.formValidBeforeClick : null,
+      formValidAfterClick: typeof output.formValidAfterClick === "boolean"
+        ? output.formValidAfterClick : null,
+      emailPresentAfterClick: typeof output.emailPresentAfterClick === "boolean"
+        ? output.emailPresentAfterClick : null,
+      passwordPresentAfterClick: typeof output.passwordPresentAfterClick === "boolean"
+        ? output.passwordPresentAfterClick : null,
+      reactErrorCodes: Array.isArray(output.reactErrorCodes)
+        ? output.reactErrorCodes.filter((code): code is number =>
+          Number.isInteger(code) && code >= 0 && code <= 999).slice(0, 5) : [],
       authPostStatus: Number.isInteger(output.authPostStatus) &&
         Number(output.authPostStatus) >= 100 && Number(output.authPostStatus) <= 599
         ? output.authPostStatus : null,
@@ -105,7 +123,8 @@ export async function runAuthReadScan(
       (authBodyProfile === "supabase-password-json" &&
         (!tokenUrl.hostname.endsWith(".supabase.co") ||
          tokenUrl.pathname !== "/auth/v1/token" ||
-         tokenUrl.search !== "?grant_type=password")))
+         tokenUrl.search !== "?grant_type=password")) ||
+      (authBodyProfile === "password-json" && tokenUrl.search !== ""))
     throw new ConfigValidationError("Authentication endpoint/profile must be exact, HTTPS, and scoped");
   for (const method of ["OPTIONS", "POST"] as const) {
     const check = evaluateApproval({ approval, targetUrl: tokenUrl.toString(),

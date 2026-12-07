@@ -29,6 +29,8 @@ export interface BrokerRegistration {
   readonly job: Job;
   readonly tokenSha256: string;
   readonly liveApproval: Job["approvalSnapshot"]["record"];
+  readonly authSubmit?: { readonly endpoint: string;
+    readonly bodyProfile: "supabase-password-json" | "password-json" };
 }
 
 export interface BrokerOptions {
@@ -102,7 +104,28 @@ function parseRegistration(input: unknown): BrokerRegistration {
     liveApproval.approvalId !== job.approvalSnapshot.record.approvalId
   )
     throw new Error("Mismatched broker registration");
-  return { job, tokenSha256: raw.tokenSha256, liveApproval };
+  let authSubmit: BrokerRegistration["authSubmit"];
+  if (job.requestedMode === "authenticated-read") {
+    if (!raw.authSpec || typeof raw.authSpec !== "object" || Array.isArray(raw.authSpec))
+      throw new Error("Missing approved auth specification");
+    const spec = raw.authSpec as Record<string, unknown>;
+    let endpoint: URL;
+    try { endpoint = new URL(String(spec.authEndpoint)); }
+    catch { throw new Error("Invalid auth endpoint"); }
+    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.hash ||
+        endpoint.toString() !== spec.authEndpoint ||
+        !job.config.scope.allowedOrigins.includes(endpoint.origin) ||
+        spec.accountRef !== job.requestedTestAccountRef ||
+        !["supabase-password-json", "password-json"].includes(String(spec.authBodyProfile)) ||
+        (spec.authBodyProfile === "supabase-password-json" &&
+          (!endpoint.hostname.endsWith(".supabase.co") || endpoint.pathname !== "/auth/v1/token" ||
+           endpoint.search !== "?grant_type=password")) ||
+        (spec.authBodyProfile === "password-json" && endpoint.search !== ""))
+      throw new Error("Invalid auth endpoint");
+    authSubmit = { endpoint: endpoint.toString(), bodyProfile: spec.authBodyProfile as
+      "supabase-password-json" | "password-json" };
+  }
+  return { job, tokenSha256: raw.tokenSha256, liveApproval, authSubmit };
 }
 
 function readApprovedRequestBody(
@@ -110,6 +133,7 @@ function readApprovedRequestBody(
   headers: Record<string, string>,
   target: URL,
   job: Job,
+  authSubmit?: BrokerRegistration["authSubmit"],
 ): Buffer | undefined {
   if (input.method !== "POST") {
     if (input.bodyBase64 !== undefined) throw new Error("Unexpected broker request body");
@@ -133,10 +157,7 @@ function readApprovedRequestBody(
     job.deeperScanningEnabled !== true ||
     !job.requestedTestAccountRef ||
     target.protocol !== "https:" ||
-    !target.hostname.endsWith(".supabase.co") ||
-    target.pathname !== "/auth/v1/token" ||
-    target.searchParams.size !== 1 ||
-    target.searchParams.get("grant_type") !== "password" ||
+    !authSubmit || target.toString() !== authSubmit.endpoint ||
     !Object.entries(headers).some(([name, value]) =>
       name.toLowerCase() === "content-type" && /^application\/json(?:;|$)/i.test(value)) ||
     typeof input.bodyBase64 !== "string" ||
@@ -159,7 +180,8 @@ function readApprovedRequestBody(
     data.gotrue_meta_security !== null &&
     !Array.isArray(data.gotrue_meta_security) &&
     Object.keys(data.gotrue_meta_security).length === 0;
-  if ((keys !== "email,password" && !hasEmptyMeta) ||
+  if ((keys !== "email,password" &&
+       !(authSubmit.bodyProfile === "supabase-password-json" && hasEmptyMeta)) ||
       typeof data.email !== "string" || !data.email.includes("@") ||
       typeof data.password !== "string" || data.password.length < 1)
     throw new Error("Invalid authentication request body");
@@ -198,7 +220,7 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
       if (typeof body !== "object" || body === null || Array.isArray(body))
         throw new Error("Invalid broker request");
       const input = body as Record<string, unknown>;
-      const { job, liveApproval } = registration;
+      const { job, liveApproval, authSubmit } = registration;
       if (
         input.jobId !== job.jobId ||
         typeof input.url !== "string" ||
@@ -211,7 +233,7 @@ export function createEgressBroker(options: BrokerOptions): http.Server {
       if (job.requestedMode === "active-scan" &&
           Object.keys(headers).some(name => /^(authorization|cookie|proxy-authorization)$/i.test(name)))
         throw new Error("Active request credentials are not approved");
-      const requestBody = readApprovedRequestBody(input, headers, new URL(input.url), job);
+      const requestBody = readApprovedRequestBody(input, headers, new URL(input.url), job, authSubmit);
       const policy = createScopePolicy(job.config, {
         allowNonFixtureModes: true,
       });

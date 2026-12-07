@@ -34,7 +34,8 @@ function parseSpec(input: unknown): AuthSpec {
       endpoint.toString() !== spec.authEndpoint ||
       (spec.authBodyProfile === "supabase-password-json" &&
         (!endpoint.hostname.endsWith(".supabase.co") || endpoint.pathname !== "/auth/v1/token" ||
-         endpoint.search !== "?grant_type=password")))
+         endpoint.search !== "?grant_type=password")) ||
+      (spec.authBodyProfile === "password-json" && endpoint.search !== ""))
     throw new Error("Invalid auth endpoint");
   return spec as AuthSpec;
 }
@@ -120,6 +121,14 @@ export async function runAuthReadJob() {
   let submitButtonVisible: boolean | null = null;
   let submitButtonEnabled: boolean | null = null;
   let submitClickCompleted = false;
+  let submitEventObserved: boolean | null = null;
+  let loginFormBusyAfterClick: boolean | null = null;
+  let loginAlertVisible: boolean | null = null;
+  let loginLoadObserved = false;
+  let formValidBeforeClick: boolean | null = null;
+  let formValidAfterClick: boolean | null = null;
+  let emailPresentAfterClick: boolean | null = null;
+  let passwordPresentAfterClick: boolean | null = null;
   const authenticated = await runApprovedBrowserSession({
     run: async page => {
       const isFirstPartyScript = (raw: string, resourceType: string) => {
@@ -146,6 +155,9 @@ export async function runAuthReadJob() {
         if (isFirstPartyScript(request.url(), request.resourceType())) firstPartyScriptsFailed += 1;
       });
       await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
+      authStep = "await-login-load";
+      loginLoadObserved = await page.waitForLoadState("load", { timeout: 15_000 })
+        .then(() => true, () => false);
       authStep = "fill-email";
       await page.locator('input[type="email"]').fill(email);
       authStep = "fill-password";
@@ -153,17 +165,47 @@ export async function runAuthReadJob() {
       const submitButton = page.locator('button[type="submit"]');
       submitButtonVisible = await submitButton.isVisible();
       submitButtonEnabled = await submitButton.isEnabled();
+      formValidBeforeClick = await submitButton.evaluate(button => {
+        const form = button.closest("form");
+        return Boolean(form && form.checkValidity() &&
+          form.querySelector<HTMLInputElement>('input[type="email"]')?.value &&
+          form.querySelector<HTMLInputElement>('input[type="password"]')?.value);
+      });
+      if (!formValidBeforeClick) throw new Error("Login form invalid before submit");
       // A non-hydrated form must never fall back to a native GET with credentials.
       await submitButton.evaluate(button => {
         const form = button.closest("form");
         if (!form) throw new Error("Login submit button has no form");
-        form.addEventListener("submit", event => event.preventDefault());
+        form.addEventListener("submit", event => {
+          form.dataset.owervaSubmitObserved = "true";
+          event.preventDefault();
+        });
       });
       authStep = "submit-login";
       await submitButton.click({ timeout: 20_000, noWaitAfter: true });
       submitClickCompleted = true;
       authStep = "await-post-login";
-      await page.waitForURL(url => url.pathname !== spec.loginPath, { timeout: 20_000 });
+      try {
+        await page.waitForURL(url => url.pathname !== spec.loginPath, { timeout: 20_000 });
+      } catch (error) {
+        submitEventObserved = await submitButton.evaluate(button =>
+          button.closest("form")?.dataset.owervaSubmitObserved === "true").catch(() => null);
+        loginFormBusyAfterClick = await submitButton.evaluate(button =>
+          button.closest("form")?.getAttribute("aria-busy") === "true").catch(() => null);
+        loginAlertVisible = await page.getByRole("alert").first().isVisible().catch(() => null);
+        const after = await submitButton.evaluate(button => {
+          const form = button.closest("form");
+          return {
+            valid: form?.checkValidity() ?? false,
+            email: Boolean(form?.querySelector<HTMLInputElement>('input[type="email"]')?.value),
+            password: Boolean(form?.querySelector<HTMLInputElement>('input[type="password"]')?.value),
+          };
+        }).catch(() => null);
+        formValidAfterClick = after?.valid ?? null;
+        emailPresentAfterClick = after?.email ?? null;
+        passwordPresentAfterClick = after?.password ?? null;
+        throw error;
+      }
       const checks = [];
       for (const path of spec.protectedPaths) {
         authStep = "read-protected";
@@ -182,6 +224,7 @@ export async function runAuthReadJob() {
     authenticated.reason.includes("net::ERR_NAME_NOT_RESOLVED") ? "browser-dns" :
     authenticated.reason.includes("net::ERR_CONNECTION_RESET") ? "browser-connection-reset" :
     authenticated.reason.includes("Timeout") ? "browser-timeout" :
+    authenticated.reason.includes("Login form invalid before submit") ? "form-invalid" :
     authenticated.outcome;
   if (authenticated.outcome !== "completed") return { outcome: authenticated.outcome, phase: "authenticated",
     step: authStep, interceptedRequests: authenticated.interceptedRequests,
@@ -189,8 +232,15 @@ export async function runAuthReadJob() {
     firstPartyScriptsRequested, firstPartyScriptsLoaded,
     firstPartyScriptsHttpError, firstPartyScriptsFailed,
     submitButtonVisible, submitButtonEnabled, submitClickCompleted,
+    submitEventObserved, loginFormBusyAfterClick, loginAlertVisible,
+    loginLoadObserved, formValidBeforeClick, formValidAfterClick,
+    emailPresentAfterClick, passwordPresentAfterClick,
     failureCategory,
     pageErrorCount: authenticated.pageErrors?.length ?? 0,
+    reactErrorCodes: (authenticated.pageErrors ?? []).flatMap(message => {
+      const match = /(?:Minified React error #|react\.dev\/errors\/)(\d{1,3})/.exec(message);
+      return match ? [Number(match[1])] : [];
+    }).slice(0, 5),
     reason: "Authenticated journey did not complete" };
   const passed = anonymous.every(check => check.redirectedToLogin) &&
     authenticated.value.every(check => check.remainedProtected && check.status === 200);

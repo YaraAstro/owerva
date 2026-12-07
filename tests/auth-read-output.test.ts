@@ -33,6 +33,11 @@ describe("T32 authenticated read output boundary", () => {
       firstPartyScriptsRequested: 5, firstPartyScriptsLoaded: 3,
       firstPartyScriptsHttpError: 1, firstPartyScriptsFailed: 1, pageErrorCount: 2,
       submitButtonVisible: true, submitButtonEnabled: true, submitClickCompleted: false,
+      submitEventObserved: true, loginFormBusyAfterClick: false,
+      loginAlertVisible: true, reactErrorCodes: [418, "fixture-secret", -1, 1000],
+      loginLoadObserved: true, formValidBeforeClick: true,
+      formValidAfterClick: false, emailPresentAfterClick: false,
+      passwordPresentAfterClick: false,
       reason: "fixture-secret", token: "fixture-secret" }, "admin-test", ["/admin"]);
     expect(JSON.stringify(output)).not.toContain("fixture-secret");
     expect(output).toMatchObject({ outcome: "not-tested", phase: "authenticated",
@@ -40,7 +45,12 @@ describe("T32 authenticated read output boundary", () => {
       authPostAttempts: 1, authPostStatus: 400,
       firstPartyScriptsRequested: 5, firstPartyScriptsLoaded: 3,
       firstPartyScriptsHttpError: 1, firstPartyScriptsFailed: 1, pageErrorCount: 2,
-      submitButtonVisible: true, submitButtonEnabled: true, submitClickCompleted: false });
+      submitButtonVisible: true, submitButtonEnabled: true, submitClickCompleted: false,
+      submitEventObserved: true, loginFormBusyAfterClick: false,
+      loginAlertVisible: true, reactErrorCodes: [418],
+      loginLoadObserved: true, formValidBeforeClick: true,
+      formValidAfterClick: false, emailPresentAfterClick: false,
+      passwordPresentAfterClick: false });
   });
 
   it("drops malformed auth POST telemetry", () => {
