@@ -263,6 +263,35 @@ program
   });
 
 program
+  .command("scan-zap-active")
+  .description("Run separately approved staging ZAP through an internal request proxy and scoped egress broker")
+  .requiredOption("--config <file>", "Bounded standard staging config")
+  .requiredOption("--approval <file>", "Distinct active-scan ApprovalRecord")
+  .action(async (opts: { config: string; approval: string }) => {
+    try {
+      const { runContainedActiveZapScan } = await import("./zap-active.js");
+      const output = await runContainedActiveZapScan(opts.config, opts.approval);
+      const summary = output.result.outcome === "completed"
+        ? { outputPath: output.outputPath, outcome: output.result.outcome,
+            findings: output.result.normalized.findings.length,
+            coverage: output.result.normalized.coverage.length,
+            proxyDenials: output.proxyDenials,
+            proxyDenialReasons: output.proxyDenialReasons,
+            coverageIncomplete: output.coverageIncomplete }
+        : { outputPath: output.outputPath, outcome: output.result.outcome,
+            reason: output.result.reason, proxyDenials: output.proxyDenials,
+            proxyDenialReasons: output.proxyDenialReasons,
+            coverageIncomplete: output.coverageIncomplete };
+      process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+      if (output.coverageIncomplete)
+        process.exitCode = EXIT_CODES.INFRA_OR_INCOMPLETE;
+    } catch (err) {
+      process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = err instanceof ConfigValidationError ? EXIT_CODES.INVALID_CONFIG : EXIT_CODES.INFRA_OR_INCOMPLETE;
+    }
+  });
+
+program
   .command("scan-tls-contained")
   .description("Run approved staging TLS diagnostics through a scoped CONNECT broker")
   .requiredOption("--config <file>", "Bounded HTTPS staging config")

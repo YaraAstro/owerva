@@ -26,7 +26,7 @@ T32 is **incomplete**. A contained authenticated sign-in and protected-route acc
 
 For an owner-operated retry while agent-side Podman approval is unavailable, run `.\scripts\run-t32-auth-read.ps1` in PowerShell from the repository root. The script builds the current workspace and images, creates a fresh one-hour approval, prompts for the admin password with hidden input, runs the bounded read check, and deletes the credential file in `finally`. Share only its final JSON or error output, never the password. A successful exit still needs its reported anonymous redirects and authenticated 200 results inspected before T32 can be checked off.
 
-This T32 work does not close the other T13–T32 gaps: optional contained TLS validation, broader T20–T21 scenarios and manual screen-reader review, and T23 consent/policy coverage remain on the [gap list](../prior-ticket-gap-report.md). The owner-requested ZAP **2.17.1** passive image was verified separately in the [T31 record](./t31-contained-passive-validation-2026-12-04.md).
+This T32 work does not close the other T13–T32 gaps: broader T20–T21 scenarios and manual screen-reader review, T23 consent/policy coverage, and active ZAP coverage limits remain on the [gap list](../prior-ticket-gap-report.md). The bounded contained TLS and ZAP validations are recorded separately in the [T31 record](./t31-contained-passive-validation-2026-12-04.md).
 
 ## 2026-12-06 contained retry
 
@@ -43,3 +43,7 @@ The first contained live run with that gate passed the anonymous phase and reach
 The worker now records only the request count and HTTP status for the exact scoped Supabase password endpoint. The CLI rejects malformed counts and statuses and never projects request bodies, tokens, or raw failure reasons. The owner-run script now copies `fetch-gate.js` into the broker image bundle so a rebuilt image includes its imported module. The browser and CLI compile; 15 focused output-boundary, gate, and broker tests pass. No live authenticated run with this diagnostic has completed yet, so the previous timeout's auth POST status remains unknown. The temporary credential file is absent.
 
 Rootless Podman was reachable. The broker and browser worker images rebuilt successfully from those updated bundles. This validates the local image build, not the site authorization result; no credential or contained browser job was used during the build.
+
+## 2026-12-07 next read-only check
+
+The owner-run PowerShell script parses without syntax errors, its temporary credential file is absent, and the focused output-boundary, browser-route, and broker suite passes 19 tests. The owner has been asked to run the script and enter the test admin password only at its hidden local prompt, then return the sanitized final result. No new authenticated access result is claimed until that output is inspected. The next decision depends on the status-only auth POST telemetry and protected-route matrix from that run.

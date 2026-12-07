@@ -139,6 +139,24 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
     expect(result).toMatchObject({ outcome: "not-tested", denied: true,
       code: "ACTIVE_CONTAINMENT_UNVERIFIED", cleanupCompleted: true });
     expect(launched).toBe(false);
+    const scannerNetwork = "ow_zap_active_scanner_0123456789";
+    const contained = await runZapAudit({ runId: "run-active-gate-verified",
+      jobId: "job-active-gate-verified", config, approval,
+      requestedMode: "active-scan", deeperScanningEnabled: true,
+      requiresExternalEgress: true,
+      policy: createScopePolicy(config, { allowNonFixtureModes: true }),
+      budget: new BudgetTracker(config.scope),
+      environment: { browser: "chromium", viewport: { width: 375, height: 812 } },
+      runtime: "podman", networkName: scannerNetwork,
+      activeContainment: { scannerNetwork, verify: async () => true },
+      resolver: async () => [{ address: "93.184.215.14", family: 4 }],
+      processRunner: async () => { launched = true; return { exitCode: 1,
+        signalCode: null, timedOut: false, cancelled: false,
+        stdout: "", stderr: "synthetic scanner stop" }; },
+      recordEvidence: async () => { throw new Error("unexpected evidence export"); },
+    });
+    expect(launched).toBe(true);
+    expect(contained.outcome).toBe("scanner-error");
   });
   it("normalizes structured testssl endpoint sections and rejects empty or off-target reports", () => {
     const base = { runId: "tls-structured", targetId: "https://tls.example.com/",
@@ -465,6 +483,41 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
         planResult: passivePlan,
       }),
     ).toThrow(/Forbidden ZAP worker network/);
+  });
+
+  it("seeds only the exact approved page and reserves report time in a bounded active plan", () => {
+    const config = loadConfigFromString(JSON.stringify({
+      version: 1, profile: "standard",
+      target: { baseUrl: "https://staging.example.com/good" },
+      scope: { mode: "staging", allowedOrigins: ["https://staging.example.com"],
+        maxPages: 1, maxDepth: 0, maxRequests: 100,
+        maxBytes: 10_000_000, maxDurationMs: 180_000 },
+      auditors: ["security"], browsers: ["chromium"],
+      viewports: [{ width: 375, height: 812 }],
+      evidence: { screenshots: "never" },
+    }), { format: "json" }).config;
+    const approval = makeApproval({ environment: "staging",
+      allowedOrigins: ["https://staging.example.com"],
+      allowedModes: ["active-scan"], allowedMethods: ["GET", "POST"],
+      limits: { maxRequestsPerSecond: 2, maxRequests: 100,
+        maxDurationMs: 180_000, maxPages: 1, maxBytes: 10_000_000 },
+      reviewer: { reviewerId: "test-reviewer", status: "approved",
+        reviewedAt: new Date().toISOString(), writtenApprovalRef: "ACTIVE-PLAN-TEST",
+        approvedModes: ["active-scan"], approvedEgress: true },
+    });
+    const translated = translateZapPlan({ config, approval,
+      requestedMode: "active-scan", deeperScanningEnabled: true,
+      requiresExternalEgress: true, reportDir: "/zap/wrk" });
+    expect(translated.allowed).toBe(true);
+    if (!translated.allowed) return;
+    expect(translated.plan.jobs.map(job => job.type)).toEqual([
+      "passiveScan-config", "requestor", "passiveScan-wait", "activeScan", "report",
+    ]);
+    expect(translated.plan.env.contexts[0]?.includePaths).toEqual([
+      "^https://staging\\.example\\.com/good(?:\\?.*)?$",
+    ]);
+    const active = translated.plan.jobs.find(job => job.type === "activeScan");
+    expect(active?.parameters.maxScanDurationInMins).toBe(1);
   });
 
   it("prevents launch on missing, expired, or revoked authorization and SSRF IPs", async () => {

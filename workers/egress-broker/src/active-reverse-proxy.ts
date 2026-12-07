@@ -22,6 +22,7 @@ export interface ActiveProxyResponse {
 
 export interface ActiveProxyOptions {
   readonly targetOrigin: string;
+  readonly allowedPathnames?: readonly string[];
   readonly forward: (request: ActiveProxyRequest) => Promise<ActiveProxyResponse>;
   readonly onDenied?: (reason: string) => void;
 }
@@ -45,15 +46,26 @@ export function createActiveRequestHandler(options: ActiveProxyOptions) {
   const origin = targetOrigin(options.targetOrigin);
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
-      if (!ALLOWED_METHODS.has(req.method ?? "") || req.headers.host !== origin.host ||
-          typeof req.url !== "string" || !req.url.startsWith("/") || req.url.startsWith("//") ||
-          /[\r\n]/.test(req.url)) {
-        deny(res, "method-host-or-path", options.onDenied);
+      if (!ALLOWED_METHODS.has(req.method ?? "")) {
+        deny(res, "method", options.onDenied);
+        return;
+      }
+      if (req.headers.host !== origin.host) {
+        deny(res, "host", options.onDenied);
+        return;
+      }
+      if (typeof req.url !== "string" || !req.url.startsWith("/") ||
+          req.url.startsWith("//") || /[\r\n]/.test(req.url)) {
+        deny(res, "path-form", options.onDenied);
         return;
       }
       const url = new URL(req.url, origin);
       if (url.origin !== origin.origin) {
         deny(res, "origin", options.onDenied);
+        return;
+      }
+      if (options.allowedPathnames && !options.allowedPathnames.includes(url.pathname)) {
+        deny(res, "path", options.onDenied);
         return;
       }
       const headers: Record<string, string> = {};
@@ -109,8 +121,14 @@ export function createActiveReverseProxy(options: ActiveProxyOptions & {
 }): HttpsServer {
   const server = https.createServer({ key: options.tlsKey, cert: options.tlsCert },
     createActiveRequestHandler(options));
-  server.on("connect", (_request, socket) => socket.destroy());
-  server.on("upgrade", (_request, socket) => socket.destroy());
+  server.on("connect", (_request, socket) => {
+    options.onDenied?.("connect");
+    socket.destroy();
+  });
+  server.on("upgrade", (_request, socket) => {
+    options.onDenied?.("upgrade");
+    socket.destroy();
+  });
   return server;
 }
 

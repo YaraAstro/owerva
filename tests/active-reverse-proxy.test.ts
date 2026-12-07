@@ -40,6 +40,7 @@ describe("T31 internal active reverse proxy", () => {
     const denials: string[] = [];
     const server = http.createServer(createActiveRequestHandler({
       targetOrigin: "https://staging.example.com",
+      allowedPathnames: ["/good"],
       onDenied: reason => denials.push(reason),
       forward: async request => {
         forwarded.push({ url: request.url.toString(), method: request.method,
@@ -56,9 +57,13 @@ describe("T31 internal active reverse proxy", () => {
       method: "POST", body: "q=probe" }]);
     expect(forwarded[0]!.headers.cookie).toBeUndefined();
     expect((await send(port, { host: "other.example.com" })).status).toBe(403);
+    expect((await send(port, { path: "/admin" })).status).toBe(403);
     expect((await send(port, { method: "DELETE" })).status).toBe(403);
     expect((await send(port, { method: "POST", body: "x".repeat(32 * 1024 + 1) })).status).toBe(403);
     expect(forwarded).toHaveLength(1);
+    expect(denials).toContain("host");
+    expect(denials).toContain("path");
+    expect(denials).toContain("method");
     expect(denials).toContain("body-limit");
   });
 

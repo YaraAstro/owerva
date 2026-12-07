@@ -526,6 +526,11 @@ export interface RunZapAuditOptions {
   readonly runtime?: ZapRuntimeKind;
   readonly executableOverride?: string;
   readonly networkName?: string;
+  /** Caller-owned proof of the exact internal scanner network; checked before launch. */
+  readonly activeContainment?: {
+    readonly scannerNetwork: string;
+    readonly verify: () => Promise<boolean>;
+  };
   /** Broker-captured HAR for an offline, network-none passive ZAP run. */
   readonly passiveHar?: string | Buffer;
   readonly scratchRoot?: string;
@@ -598,6 +603,7 @@ export async function runZapAudit(
     runtime = "podman",
     executableOverride,
     networkName,
+    activeContainment,
     passiveHar,
     scratchRoot,
     resolver = defaultDnsResolver,
@@ -655,7 +661,15 @@ export async function runZapAudit(
   // that network has broker-only egress. A plan approval is not that proof.
   // Live active execution must enter through a separately verified contained
   // runner; until then, do not let this API launch ZAP against a remote site.
-  if (requestedMode === "active-scan" && config.scope.mode !== "fixture") {
+  let activeContained = false;
+  if (requestedMode === "active-scan" && config.scope.mode !== "fixture" &&
+      runtime === "podman" && requiresExternalEgress === true &&
+      /^ow_zap_active_scanner_[a-f0-9]{10}$/.test(networkName ?? "") &&
+      activeContainment && activeContainment.scannerNetwork === networkName) {
+    try { activeContained = await activeContainment.verify(); }
+    catch { activeContained = false; }
+  }
+  if (requestedMode === "active-scan" && config.scope.mode !== "fixture" && !activeContained) {
     const reason = "Live ZAP active scanning requires a verified broker-only worker network";
     return {
       outcome: "not-tested",

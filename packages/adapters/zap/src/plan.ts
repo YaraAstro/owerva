@@ -115,6 +115,16 @@ const ZapHarImportJobSchema = z
   })
   .strict();
 
+const ZapRequestorJobSchema = z
+  .object({
+    type: z.literal("requestor"),
+    requests: z.array(z.object({
+      url: z.string().url(),
+      method: z.literal("GET"),
+    }).strict()).length(1),
+  })
+  .strict();
+
 const ZapActiveScanJobSchema = z
   .object({
     type: z.literal("activeScan"),
@@ -152,6 +162,7 @@ export const ZapAutomationJobSchema = z.discriminatedUnion("type", [
   ZapPassiveScanConfigJobSchema,
   ZapSpiderJobSchema,
   ZapHarImportJobSchema,
+  ZapRequestorJobSchema,
   ZapPassiveScanWaitJobSchema,
   ZapActiveScanJobSchema,
   ZapReportJobSchema,
@@ -441,6 +452,13 @@ export function translateZapPlan(
 
   const includeActiveScan =
     requestedMode === "active-scan" && deeperScanningEnabled;
+  const exactPageActive = includeActiveScan && config.scope.mode !== "fixture" &&
+    config.scope.maxPages === 1 && config.scope.maxDepth === 0;
+  if (exactPageActive) {
+    const page = new URL(targetCheck.normalized);
+    includePaths.splice(0, includePaths.length,
+      `^${escapeRegexLiteral(page.origin + page.pathname)}(?:\\?.*)?$`);
+  }
 
   const profile: ZapProfileName = includeActiveScan
     ? "active-approved"
@@ -480,6 +498,11 @@ export function translateZapPlan(
             fileName: `${parsedInput.reportDir.replace(/\\/g, "/")}/input.har`,
           },
         }
+      : exactPageActive
+        ? {
+            type: "requestor",
+            requests: [{ url: targetCheck.normalized, method: "GET" }],
+          }
       : {
           type: "spider",
           parameters: {
@@ -496,7 +519,7 @@ export function translateZapPlan(
     {
       type: "passiveScan-wait",
       parameters: {
-        maxDuration: maxDurationMinutes,
+        maxDuration: exactPageActive ? 1 : maxDurationMinutes,
       },
     },
   ];
@@ -507,8 +530,10 @@ export function translateZapPlan(
       parameters: {
         context: contextName,
         url: targetCheck.normalized,
-        maxRuleDurationInMins: Math.min(2, maxDurationMinutes),
-        maxScanDurationInMins: maxDurationMinutes,
+        maxRuleDurationInMins: exactPageActive ? 1 : Math.min(2, maxDurationMinutes),
+        maxScanDurationInMins: exactPageActive
+          ? Math.max(1, Math.floor(maxDurationMinutes / 3))
+          : maxDurationMinutes,
         threadPerHost: 1,
         delayInMs,
         handleAntiCSRFTokens: false,
