@@ -30,6 +30,7 @@ export const TranslateZapPlanInputSchema = z
     requestedTestAccountRef: z.string().min(1).optional(),
     deeperScanningEnabled: z.boolean().optional(),
     requiresExternalEgress: z.boolean().optional(),
+    passiveHarImport: z.boolean().optional(),
     reportDir: z.string().min(1),
     reportFile: z.string().min(1).default("zap-report.json"),
     now: z.union([z.date(), z.string()]).optional(),
@@ -44,6 +45,7 @@ export interface TranslateZapPlanInput {
   readonly requestedTestAccountRef?: string;
   readonly deeperScanningEnabled?: boolean;
   readonly requiresExternalEgress?: boolean;
+  readonly passiveHarImport?: boolean;
   readonly requestedLimits?: {
     readonly maxRequestsPerSecond?: number;
     readonly maxRequests?: number;
@@ -101,6 +103,28 @@ const ZapPassiveScanWaitJobSchema = z
   })
   .strict();
 
+const ZapHarImportJobSchema = z
+  .object({
+    type: z.literal("import"),
+    parameters: z
+      .object({
+        type: z.literal("har"),
+        fileName: z.string().min(1),
+      })
+      .strict(),
+  })
+  .strict();
+
+const ZapRequestorJobSchema = z
+  .object({
+    type: z.literal("requestor"),
+    requests: z.array(z.object({
+      url: z.string().url(),
+      method: z.literal("GET"),
+    }).strict()).length(1),
+  })
+  .strict();
+
 const ZapActiveScanJobSchema = z
   .object({
     type: z.literal("activeScan"),
@@ -137,6 +161,8 @@ const ZapReportJobSchema = z
 export const ZapAutomationJobSchema = z.discriminatedUnion("type", [
   ZapPassiveScanConfigJobSchema,
   ZapSpiderJobSchema,
+  ZapHarImportJobSchema,
+  ZapRequestorJobSchema,
   ZapPassiveScanWaitJobSchema,
   ZapActiveScanJobSchema,
   ZapReportJobSchema,
@@ -250,6 +276,9 @@ export function translateZapPlan(
       ...(input.requiresExternalEgress !== undefined
         ? { requiresExternalEgress: input.requiresExternalEgress }
         : {}),
+      ...(input.passiveHarImport !== undefined
+        ? { passiveHarImport: input.passiveHarImport }
+        : {}),
       reportDir: input.reportDir,
       reportFile: input.reportFile ?? "zap-report.json",
       ...(input.now !== undefined ? { now: input.now } : {}),
@@ -275,6 +304,14 @@ export function translateZapPlan(
   const { config } = parsedInput;
   const requestedMode = parsedInput.requestedMode;
   const deeperScanningEnabled = parsedInput.deeperScanningEnabled ?? false;
+
+  if (parsedInput.passiveHarImport && requestedMode !== "passive") {
+    return {
+      allowed: false,
+      code: "ACTIVE_MODE_DISABLED",
+      reason: "Recorded HAR import is available only for passive scanning",
+    };
+  }
 
   if (
     parsedInput.profileOverride === "active-approved" &&
@@ -415,6 +452,13 @@ export function translateZapPlan(
 
   const includeActiveScan =
     requestedMode === "active-scan" && deeperScanningEnabled;
+  const exactPageActive = includeActiveScan && config.scope.mode !== "fixture" &&
+    config.scope.maxPages === 1 && config.scope.maxDepth === 0;
+  if (exactPageActive) {
+    const page = new URL(targetCheck.normalized);
+    includePaths.splice(0, includePaths.length,
+      `^${escapeRegexLiteral(page.origin + page.pathname)}(?:\\?.*)?$`);
+  }
 
   const profile: ZapProfileName = includeActiveScan
     ? "active-approved"
@@ -446,23 +490,36 @@ export function translateZapPlan(
         enableTags: false,
       },
     },
-    {
-      type: "spider",
-      parameters: {
-        context: contextName,
-        url: targetCheck.normalized,
-        maxDuration: maxDurationMinutes,
-        maxDepth: boundedDepth,
-        maxChildren: boundedChildren,
-        acceptCookies: false,
-        handleODataParametersVisited: false,
-        threadCount: 1,
-      },
-    },
+    parsedInput.passiveHarImport
+      ? {
+          type: "import",
+          parameters: {
+            type: "har",
+            fileName: `${parsedInput.reportDir.replace(/\\/g, "/")}/input.har`,
+          },
+        }
+      : exactPageActive
+        ? {
+            type: "requestor",
+            requests: [{ url: targetCheck.normalized, method: "GET" }],
+          }
+      : {
+          type: "spider",
+          parameters: {
+            context: contextName,
+            url: targetCheck.normalized,
+            maxDuration: maxDurationMinutes,
+            maxDepth: boundedDepth,
+            maxChildren: boundedChildren,
+            acceptCookies: false,
+            handleODataParametersVisited: false,
+            threadCount: 1,
+          },
+        },
     {
       type: "passiveScan-wait",
       parameters: {
-        maxDuration: maxDurationMinutes,
+        maxDuration: exactPageActive ? 1 : maxDurationMinutes,
       },
     },
   ];
@@ -473,8 +530,10 @@ export function translateZapPlan(
       parameters: {
         context: contextName,
         url: targetCheck.normalized,
-        maxRuleDurationInMins: Math.min(2, maxDurationMinutes),
-        maxScanDurationInMins: maxDurationMinutes,
+        maxRuleDurationInMins: exactPageActive ? 1 : Math.min(2, maxDurationMinutes),
+        maxScanDurationInMins: exactPageActive
+          ? Math.max(1, Math.floor(maxDurationMinutes / 3))
+          : maxDurationMinutes,
         threadPerHost: 1,
         delayInMs,
         handleAntiCSRFTokens: false,

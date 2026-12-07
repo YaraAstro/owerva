@@ -113,16 +113,147 @@ function makeFixtureConfig(
 }
 
 describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
+  it("refuses a remote active plan at execution without a verified contained runner", async () => {
+    const config = loadConfigFromString(JSON.stringify({ version: 1, profile: "standard",
+      target: { baseUrl: "https://staging.example.com/good" },
+      scope: { mode: "staging", allowedOrigins: ["https://staging.example.com"] },
+    }), { format: "json" }).config;
+    const approval = makeApproval({ environment: "staging",
+      allowedOrigins: ["https://staging.example.com"], allowedPaths: ["/good"],
+      allowedModes: ["active-scan"], reviewer: {
+        reviewerId: "sec-reviewer-1", status: "approved",
+        reviewedAt: new Date().toISOString(), writtenApprovalRef: "REV-STG-ACTIVE",
+        approvedModes: ["active-scan"], approvedEgress: true,
+      } });
+    let launched = false;
+    const result = await runZapAudit({ runId: "run-active-gate", jobId: "job-active-gate",
+      config, approval, requestedMode: "active-scan", deeperScanningEnabled: true,
+      requiresExternalEgress: true,
+      policy: createScopePolicy(config, { allowNonFixtureModes: true }),
+      budget: new BudgetTracker(config.scope),
+      environment: { browser: "chromium", viewport: { width: 375, height: 812 } },
+      runtime: "podman", networkName: "untrusted_exec_net",
+      processRunner: async () => { launched = true; throw new Error("unexpected scanner launch"); },
+      recordEvidence: async () => { throw new Error("unexpected evidence export"); },
+    });
+    expect(result).toMatchObject({ outcome: "not-tested", denied: true,
+      code: "ACTIVE_CONTAINMENT_UNVERIFIED", cleanupCompleted: true });
+    expect(launched).toBe(false);
+    const scannerNetwork = "ow_zap_active_scanner_0123456789";
+    const contained = await runZapAudit({ runId: "run-active-gate-verified",
+      jobId: "job-active-gate-verified", config, approval,
+      requestedMode: "active-scan", deeperScanningEnabled: true,
+      requiresExternalEgress: true,
+      policy: createScopePolicy(config, { allowNonFixtureModes: true }),
+      budget: new BudgetTracker(config.scope),
+      environment: { browser: "chromium", viewport: { width: 375, height: 812 } },
+      runtime: "podman", networkName: scannerNetwork,
+      activeContainment: { scannerNetwork, verify: async () => true },
+      resolver: async () => [{ address: "93.184.215.14", family: 4 }],
+      processRunner: async () => { launched = true; return { exitCode: 1,
+        signalCode: null, timedOut: false, cancelled: false,
+        stdout: "", stderr: "synthetic scanner stop" }; },
+      recordEvidence: async () => { throw new Error("unexpected evidence export"); },
+    });
+    expect(launched).toBe(true);
+    expect(contained.outcome).toBe("scanner-error");
+  });
+  it("normalizes structured testssl endpoint sections and rejects empty or off-target reports", () => {
+    const base = { runId: "tls-structured", targetId: "https://tls.example.com/",
+      targetUrl: "https://tls.example.com/", evidenceIds: [],
+      environment: { browser: "chromium" as const, viewport: { width: 375, height: 812 } } };
+    const report = { version: "3.2.4", clientProblem1: [{ id: "engine_problem", severity: "WARN",
+      finding: "No GOST engine support" }], scanResult: [{ targetHost: "tls.example.com", port: "443",
+      protocols: [{ id: "TLS1_3", severity: "OK", finding: "offered" }],
+      vulnerabilities: [{ id: "heartbleed", severity: "HIGH", finding: "affected" }] }] };
+    const parsed = parseTestsslReport({ ...base, rawReport: report });
+    expect(parsed.results.map(item => item.outcome)).toEqual(["passed", "failed", "not-tested"]);
+    expect(parsed.findings).toHaveLength(1);
+    expect(parsed.coverage.at(-1)).toMatchObject({ ruleId: "OWERVA-TLS-ENGINE_PROBLEM", outcome: "not-tested" });
+    expect(() => parseTestsslReport({ ...base, rawReport: { ...report,
+      scanResult: [{ targetHost: "other.example.com", port: "443", protocols: report.scanResult[0]!.protocols }] } })).toThrow();
+    expect(() => parseTestsslReport({ ...base, rawReport: { ...report,
+      scanResult: [{ targetHost: "tls.example.com", port: "443", protocols: [] }] } })).toThrow();
+  });
+  it("marks proxy raw-socket failures as untested scanner coverage, not a site finding", () => {
+    const parsed = parseTestsslReport({
+      runId: "tls-proxy-fixture", targetId: "https://tls.example.com/",
+      targetUrl: "https://tls.example.com/", evidenceIds: [],
+      environment: { browser: "chromium", viewport: { width: 375, height: 812 } },
+      rawReport: { version: "3.2.4", scanResult: [{ id: "optimal_proto", severity: "WARN",
+        finding: "Sockets didn't work. Testing only succeeded using openssl.", port: "443" }] },
+    });
+    expect(parsed.results).toMatchObject([{ outcome: "not-tested" }]);
+    expect(parsed.coverage).toMatchObject([{ outcome: "not-tested" }]);
+    expect(parsed.findings).toEqual([]);
+  });
+  it("imports a bounded recorded HAR only in a passive network-none container", async () => {
+    const origin = "http://127.0.0.1:4173";
+    const config = makeFixtureConfig(origin);
+    const approval = makeApproval({ allowedOrigins: [origin] });
+    const policy = createScopePolicy(config);
+    const scratchRoot = await makeTempDir();
+    const artifactsRoot = await makeTempDir();
+    const store = new EvidenceStore({ runId: "run-har", runRoot: artifactsRoot });
+    const har = JSON.stringify({ log: { version: "1.2", entries: [{
+      request: { method: "GET", url: `${origin}/good` },
+      response: { status: 200 },
+    }] } });
+    let invoked = false;
+    const processRunner: RestrictedProcessRunner = async (spec) => {
+      invoked = true;
+      expect(spec.args).toContain("--network=none");
+      const planFile = spec.args.at(-1)!;
+      expect(planFile).toBe("/zap/wrk/zap-plan.yaml");
+      const plan = parseZapPlanYaml(await readFile(path.join(spec.cwd, "zap-plan.yaml"), "utf8"));
+      expect(plan.jobs.map((job) => job.type)).toEqual([
+        "passiveScan-config", "import", "passiveScan-wait", "report",
+      ]);
+      expect(await readFile(path.join(spec.cwd, "input.har"), "utf8")).toBe(har);
+      await writeFile(path.join(spec.cwd, "zap-report.json"), JSON.stringify({
+        "@version": "2.17.1", site: [{ "@name": origin, alerts: [] }],
+      }));
+      return { exitCode: 0, signalCode: null, timedOut: false,
+        cancelled: false, stdout: "", stderr: "" };
+    };
+    const run = (recorded: string, networkName?: string) => runZapAudit({
+      runId: "run-har", jobId: "job-har", config, approval, policy,
+      budget: new BudgetTracker(config.scope),
+      environment: { browser: "chromium", viewport: { width: 375, height: 812 } },
+      runtime: "podman", passiveHar: recorded, scratchRoot,
+      ...(networkName ? { networkName } : {}), processRunner,
+      recordEvidence: (input) => store.put(input),
+    });
+    const deniedNetwork = await run(har, "egress_net");
+    expect(deniedNetwork.outcome).toBe("not-tested");
+    expect(invoked).toBe(false);
+    const deniedWrite = await run(JSON.stringify({ log: { entries: [{
+      request: { method: "POST", url: `${origin}/good` }, response: { status: 200 },
+    }] } }));
+    expect(deniedWrite.outcome).toBe("not-tested");
+    expect(invoked).toBe(false);
+    const deniedCredentials = await run(JSON.stringify({ log: { entries: [{
+      request: { method: "GET", url: `${origin}/good`,
+        headers: [{ name: "Authorization", value: "redacted-test-value" }] },
+      response: { status: 200 },
+    }] } }));
+    expect(deniedCredentials.outcome).toBe("not-tested");
+    expect(invoked).toBe(false);
+    const completed = await run(har);
+    expect(completed.outcome).toBe("completed");
+    expect(invoked).toBe(true);
+  });
+
   it("pins tool versions and licenses and validates the official passive fixture example plan", async () => {
-    expect(PINNED_ZAP_TOOL.version).toBe("2.16.1");
+    expect(PINNED_ZAP_TOOL.version).toBe("2.17.1");
     expect(PINNED_ZAP_TOOL.containerImage).toBe(
-      "ghcr.io/zaproxy/zaproxy:2.16.1",
+      "ghcr.io/zaproxy/zaproxy:2.17.1",
     );
     expect(PINNED_ZAP_TOOL.license).toBe("Apache-2.0");
 
-    expect(PINNED_TESTSSL_TOOL.version).toBe("3.2.0");
+    expect(PINNED_TESTSSL_TOOL.version).toBe("3.2.4");
     expect(PINNED_TESTSSL_TOOL.containerImage).toBe(
-      "docker.io/drwetter/testssl.sh:3.2.0",
+      "ghcr.io/testssl/testssl.sh@sha256:51918b1e954df0acee8c08d3ad5ce306710e4fefe49ed0e0f92728ecf9e7ff34",
     );
     expect(PINNED_TESTSSL_TOOL.license).toBe("GPL-2.0-only");
     expect(PINNED_TESTSSL_TOOL.attributionRequired).toBe(true);
@@ -330,6 +461,7 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
       planResult: passivePlan,
     });
     expect(spec.args).toContain("--read-only");
+    expect(spec.args).toContain("--tmpfs=/home/zap/.ZAP:rw,nosuid,nodev,size=512m,mode=1777");
     expect(spec.args).toContain("--cap-drop=ALL");
     expect(spec.args).toContain("--security-opt=no-new-privileges:true");
     expect(spec.args).toContain(PINNED_ZAP_TOOL.containerImage);
@@ -351,6 +483,41 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
         planResult: passivePlan,
       }),
     ).toThrow(/Forbidden ZAP worker network/);
+  });
+
+  it("seeds only the exact approved page and reserves report time in a bounded active plan", () => {
+    const config = loadConfigFromString(JSON.stringify({
+      version: 1, profile: "standard",
+      target: { baseUrl: "https://staging.example.com/good" },
+      scope: { mode: "staging", allowedOrigins: ["https://staging.example.com"],
+        maxPages: 1, maxDepth: 0, maxRequests: 100,
+        maxBytes: 10_000_000, maxDurationMs: 180_000 },
+      auditors: ["security"], browsers: ["chromium"],
+      viewports: [{ width: 375, height: 812 }],
+      evidence: { screenshots: "never" },
+    }), { format: "json" }).config;
+    const approval = makeApproval({ environment: "staging",
+      allowedOrigins: ["https://staging.example.com"],
+      allowedModes: ["active-scan"], allowedMethods: ["GET", "POST"],
+      limits: { maxRequestsPerSecond: 2, maxRequests: 100,
+        maxDurationMs: 180_000, maxPages: 1, maxBytes: 10_000_000 },
+      reviewer: { reviewerId: "test-reviewer", status: "approved",
+        reviewedAt: new Date().toISOString(), writtenApprovalRef: "ACTIVE-PLAN-TEST",
+        approvedModes: ["active-scan"], approvedEgress: true },
+    });
+    const translated = translateZapPlan({ config, approval,
+      requestedMode: "active-scan", deeperScanningEnabled: true,
+      requiresExternalEgress: true, reportDir: "/zap/wrk" });
+    expect(translated.allowed).toBe(true);
+    if (!translated.allowed) return;
+    expect(translated.plan.jobs.map(job => job.type)).toEqual([
+      "passiveScan-config", "requestor", "passiveScan-wait", "activeScan", "report",
+    ]);
+    expect(translated.plan.env.contexts[0]?.includePaths).toEqual([
+      "^https://staging\\.example\\.com/good(?:\\?.*)?$",
+    ]);
+    const active = translated.plan.jobs.find(job => job.type === "activeScan");
+    expect(active?.parameters.maxScanDurationInMins).toBe(1);
   });
 
   it("prevents launch on missing, expired, or revoked authorization and SSRF IPs", async () => {
@@ -485,7 +652,7 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
         reportJob.parameters.reportFile,
       );
       const syntheticZapReport = {
-        "@version": "2.16.1",
+        "@version": "2.17.1",
         "@generated": new Date().toISOString(),
         site: [
           {
@@ -890,7 +1057,7 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
         tlsOut.normalized.results.find(
           (r) => r.ruleId === "OWERVA-TLS-CERT_OCSP",
         )?.outcome,
-      ).toBe("manual-review");
+      ).toBe("not-tested");
       for (const f of tlsOut.normalized.findings) {
         expect(f.verification).not.toBe("verified");
       }
@@ -909,9 +1076,21 @@ describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
         scratchLimitMb: 64,
       },
       targetHostPort: "tls.example.com:443",
+      proxyHostPort: "owerva-tls-broker-fixture:8444",
     });
     expect(tlsSpec.args).toContain(PINNED_TESTSSL_TOOL.containerImage);
     expect(tlsSpec.args).toContain("tls.example.com:443");
+    expect(tlsSpec.args).toContain("--proxy");
+    expect(tlsSpec.args).toContain("owerva-tls-broker-fixture:8444");
+    expect(tlsSpec.args).toContain("--ip=proxy");
+    expect(tlsSpec.args).toContain("--nodns=min");
+    expect(tlsSpec.args).toContain("--env=DNS_VIA_PROXY=true");
+    expect(() => buildTestsslInvocationSpec({
+      runtime: "podman", jobId: "job-tls-spec",
+      scratchDir: path.join(os.tmpdir(), "owerva-tls-spec-test"),
+      ceilings: { cpus: 1, memoryMb: 256, pidsLimit: 64, timeoutMs: 10_000, scratchLimitMb: 64 },
+      targetHostPort: "tls.example.com:443", proxyHostPort: "public.example.com:8444",
+    })).toThrow(/job-local TLS broker/);
 
     // 4. Sanitizer checks
     expect(

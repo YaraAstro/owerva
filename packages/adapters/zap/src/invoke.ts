@@ -368,6 +368,9 @@ export function buildZapInvocationSpec(options: {
       `--pids-limit=${ceilings.pidsLimit}`,
       `--network=${networkName}`,
       `--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=${ceilings.scratchLimitMb}m`,
+      // ZAP copies bundled add-ons into its home on first start. Keep the image
+      // read-only while giving that non-root process bounded ephemeral space.
+      "--tmpfs=/home/zap/.ZAP:rw,nosuid,nodev,size=512m,mode=1777",
       `--mount=type=bind,src=${resolvedScratch},dst=/zap/wrk`,
       PINNED_ZAP_TOOL.containerImage,
       "zap.sh",
@@ -419,6 +422,8 @@ export function buildTestsslInvocationSpec(options: {
   readonly networkName?: string;
   readonly ceilings: WorkerResourceCeilings;
   readonly targetHostPort: string;
+  /** Job-local TLS CONNECT broker address; never an arbitrary external proxy. */
+  readonly proxyHostPort?: string;
 }): TestsslInvocationSpec {
   const {
     runtime,
@@ -429,7 +434,13 @@ export function buildTestsslInvocationSpec(options: {
     networkName = "untrusted_exec_net",
     ceilings,
     targetHostPort,
+    proxyHostPort,
   } = options;
+
+  if (proxyHostPort !== undefined &&
+      (runtime === "testssl-local" ||
+       !/^owerva-tls-broker-[a-z0-9-]{1,32}:8444$/.test(proxyHostPort)))
+    throw new Error("testssl proxy must be a job-local TLS broker on port 8444");
 
   const executable = resolveScannerExecutable(runtime, executableOverride);
   const resolvedScratch = path.resolve(scratchDir);
@@ -461,9 +472,11 @@ export function buildTestsslInvocationSpec(options: {
       `--network=${networkName}`,
       `--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=${ceilings.scratchLimitMb}m`,
       `--mount=type=bind,src=${resolvedScratch},dst=/scratch`,
+      ...(proxyHostPort ? ["--env=DNS_VIA_PROXY=true"] : []),
       PINNED_TESTSSL_TOOL.containerImage,
       "--quiet",
       "--warnings=batch",
+      ...(proxyHostPort ? ["--proxy", proxyHostPort, "--ip=proxy", "--nodns=min"] : []),
       "--jsonfile-pretty",
       `/scratch/${reportFileName}`,
       targetHostPort,
@@ -513,6 +526,13 @@ export interface RunZapAuditOptions {
   readonly runtime?: ZapRuntimeKind;
   readonly executableOverride?: string;
   readonly networkName?: string;
+  /** Caller-owned proof of the exact internal scanner network; checked before launch. */
+  readonly activeContainment?: {
+    readonly scannerNetwork: string;
+    readonly verify: () => Promise<boolean>;
+  };
+  /** Broker-captured HAR for an offline, network-none passive ZAP run. */
+  readonly passiveHar?: string | Buffer;
   readonly scratchRoot?: string;
   readonly resolver?: DnsResolver;
   readonly processRunner?: RestrictedProcessRunner;
@@ -583,6 +603,8 @@ export async function runZapAudit(
     runtime = "podman",
     executableOverride,
     networkName,
+    activeContainment,
+    passiveHar,
     scratchRoot,
     resolver = defaultDnsResolver,
     processRunner = runRestrictedChildProcess,
@@ -620,6 +642,45 @@ export async function runZapAudit(
     };
   }
 
+  if (passiveHar !== undefined &&
+      (requestedMode !== "passive" ||
+       (runtime !== "podman" && runtime !== "docker") ||
+       (networkName !== undefined && networkName !== "none"))) {
+    const reason = "Recorded HAR scanning requires passive mode and a network-none container";
+    return {
+      outcome: "not-tested",
+      denied: true,
+      code: "OFFLINE_CONTAINMENT_REQUIRED",
+      reason,
+      unavailableScans: [{ scanner: "zap", mode: requestedMode, status: "not-tested", reason }],
+      cleanupCompleted: true,
+    };
+  }
+
+  // The generic scanner runner can select a named network, but cannot prove
+  // that network has broker-only egress. A plan approval is not that proof.
+  // Live active execution must enter through a separately verified contained
+  // runner; until then, do not let this API launch ZAP against a remote site.
+  let activeContained = false;
+  if (requestedMode === "active-scan" && config.scope.mode !== "fixture" &&
+      runtime === "podman" && requiresExternalEgress === true &&
+      /^ow_zap_active_scanner_[a-f0-9]{10}$/.test(networkName ?? "") &&
+      activeContainment && activeContainment.scannerNetwork === networkName) {
+    try { activeContained = await activeContainment.verify(); }
+    catch { activeContained = false; }
+  }
+  if (requestedMode === "active-scan" && config.scope.mode !== "fixture" && !activeContained) {
+    const reason = "Live ZAP active scanning requires a verified broker-only worker network";
+    return {
+      outcome: "not-tested",
+      denied: true,
+      code: "ACTIVE_CONTAINMENT_UNVERIFIED",
+      reason,
+      unavailableScans: [{ scanner: "zap", mode: requestedMode, status: "not-tested", reason }],
+      cleanupCompleted: true,
+    };
+  }
+
   const baseScratch = path.resolve(
     scratchRoot ?? path.join(os.tmpdir(), "owerva-zap-scratch"),
   );
@@ -642,6 +703,7 @@ export async function runZapAudit(
       ...(requiresExternalEgress !== undefined
         ? { requiresExternalEgress }
         : {}),
+      ...(passiveHar !== undefined ? { passiveHarImport: true } : {}),
       reportDir,
       reportFile: "zap-report.json",
       ...(lookupLiveApproval ? { lookupLiveApproval } : {}),
@@ -685,6 +747,49 @@ export async function runZapAudit(
       };
     }
 
+    if (passiveHar !== undefined) {
+      const harText = typeof passiveHar === "string" ? passiveHar : passiveHar.toString("utf8");
+      const maxHarBytes = Math.min(2_000_000, config.scope.maxBytes, planResult.enforcedLimits.maxBytes ?? config.scope.maxBytes);
+      if (Buffer.byteLength(harText) > maxHarBytes) {
+        const reason = `Recorded HAR exceeds the ${maxHarBytes}-byte passive input limit`;
+        return { outcome: "not-tested", denied: true, code: "HAR_TOO_LARGE", reason,
+          unavailableScans: [{ scanner: "zap", mode: requestedMode, status: "not-tested", reason }], cleanupCompleted: true };
+      }
+      try {
+        const parsed = JSON.parse(harText) as { log?: { entries?: unknown } };
+        const entries = parsed.log?.entries;
+        if (!Array.isArray(entries) || entries.length === 0 || entries.length > config.scope.maxRequests)
+          throw new Error("Recorded HAR needs a bounded, nonempty entries array");
+        for (const entry of entries) {
+          const record = entry as {
+            request?: { method?: unknown; url?: unknown; headers?: unknown; cookies?: unknown; postData?: unknown };
+            response?: { status?: unknown };
+          };
+          const request = record.request;
+          if (request?.method !== "GET" && request?.method !== "HEAD")
+            throw new Error("Recorded HAR contains a non-passive method");
+          if (typeof request.url !== "string" ||
+              (new URL(request.url).protocol !== "https:" && config.scope.mode !== "fixture") ||
+              !evaluateScopePolicy(policy, request.url).allowed)
+            throw new Error("Recorded HAR contains an out-of-scope URL");
+          if (request.postData !== undefined ||
+              (Array.isArray(request.cookies) && request.cookies.length > 0) ||
+              (Array.isArray(request.headers) && request.headers.some((header: unknown) =>
+                /^(authorization|cookie|proxy-authorization)$/i.test(String((header as { name?: unknown }).name)))))
+            throw new Error("Recorded HAR contains request credentials or a body");
+          if (typeof record.response?.status !== "number" ||
+              record.response.status < 100 || record.response.status > 599)
+            throw new Error("Recorded HAR contains an invalid HTTP response");
+        }
+      } catch (error) {
+        const reason = `Recorded HAR rejected: ${error instanceof Error ? error.message : String(error)}`;
+        return { outcome: "not-tested", denied: true, code: "INVALID_RECORDED_HAR", reason,
+          unavailableScans: [{ scanner: "zap", mode: requestedMode, status: "not-tested", reason }], cleanupCompleted: true };
+      }
+      await writeFile(path.join(scratchDir, "input.har"), harText, { encoding: "utf8", mode: 0o600 });
+    }
+
+    if (passiveHar === undefined) {
     try {
       const resolved = await resolver(scopeDecision.url.hostname);
       if (resolved.length === 0) {
@@ -761,13 +866,14 @@ export async function runZapAudit(
         cleanupCompleted: true,
       };
     }
+    }
 
     const spec = buildZapInvocationSpec({
       runtime,
       ...(executableOverride ? { executableOverride } : {}),
       jobId,
       scratchDir,
-      ...(networkName ? { networkName } : {}),
+      ...(passiveHar !== undefined ? { networkName: "none" } : networkName ? { networkName } : {}),
       ceilings,
       planResult,
     });
@@ -1018,6 +1124,7 @@ export interface RunTestsslAuditOptions {
   readonly runtime?: TestsslRuntimeKind;
   readonly executableOverride?: string;
   readonly networkName?: string;
+  readonly proxyHostPort?: string;
   readonly scratchRoot?: string;
   readonly resolver?: DnsResolver;
   readonly processRunner?: RestrictedProcessRunner;
@@ -1067,6 +1174,7 @@ export async function runTestsslAudit(
     runtime = "podman",
     executableOverride,
     networkName,
+    proxyHostPort,
     scratchRoot,
     resolver = defaultDnsResolver,
     processRunner = runRestrictedChildProcess,
@@ -1240,6 +1348,7 @@ export async function runTestsslAudit(
       jobId,
       scratchDir,
       ...(networkName ? { networkName } : {}),
+      ...(proxyHostPort ? { proxyHostPort } : {}),
       ceilings,
       targetHostPort: plan.targetHostPort,
     });
@@ -1370,9 +1479,23 @@ export async function runTestsslAudit(
         activeSecretLeases,
       });
     } catch (err) {
+      const shape = (() => {
+        if (!rawJson || typeof rawJson !== "object" || Array.isArray(rawJson))
+          return { root: Array.isArray(rawJson) ? "array" : typeof rawJson };
+        const root = rawJson as Record<string, unknown>;
+        const first = Array.isArray(root.scanResult) ? root.scanResult[0] : undefined;
+        const known = new Set(["id", "severity", "finding", "targetHost", "port", "rDNS",
+          "scanResult", "version", "startTime", "scanTime", "scanProblem"]);
+        return { root: "object", scanResult: Array.isArray(root.scanResult) ? "array" : typeof root.scanResult,
+          first: Array.isArray(first) ? "array" : first === null ? "null" : typeof first,
+          firstKnownKeys: first && typeof first === "object" && !Array.isArray(first)
+            ? Object.keys(first).filter(key => known.has(key)).sort() : [],
+          firstKeyCount: first && typeof first === "object" && !Array.isArray(first)
+            ? Math.min(Object.keys(first).length, 100) : 0 };
+      })();
       const reason =
         err instanceof TestsslReportParseError
-          ? err.message
+          ? `${err.message}; report shape: ${JSON.stringify(shape)}`
           : `testssl.sh report validation failed: ${err instanceof Error ? err.message : String(err)}`;
       return {
         outcome: "scanner-error",

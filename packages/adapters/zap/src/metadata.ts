@@ -1,6 +1,6 @@
 export const ZAP_ADAPTER_VERSION = "1.0.0";
 export const ZAP_REPORT_PARSER_VERSION = "1.0.0";
-export const TESTSSL_PARSER_VERSION = "1.0.0";
+export const TESTSSL_PARSER_VERSION = "1.0.1";
 
 export interface PinnedExternalTool {
   readonly id: "zap" | "testssl";
@@ -16,8 +16,8 @@ export interface PinnedExternalTool {
 export const PINNED_ZAP_TOOL: PinnedExternalTool = Object.freeze({
   id: "zap",
   name: "OWASP ZAP (Automation Framework)",
-  version: "2.16.1",
-  containerImage: "ghcr.io/zaproxy/zaproxy:2.16.1",
+  version: "2.17.1",
+  containerImage: "ghcr.io/zaproxy/zaproxy:2.17.1",
   license: "Apache-2.0",
   attributionRequired: false,
   upstreamUrl: "https://github.com/zaproxy/zaproxy",
@@ -27,8 +27,8 @@ export const PINNED_ZAP_TOOL: PinnedExternalTool = Object.freeze({
 export const PINNED_TESTSSL_TOOL: PinnedExternalTool = Object.freeze({
   id: "testssl",
   name: "testssl.sh",
-  version: "3.2.0",
-  containerImage: "docker.io/drwetter/testssl.sh:3.2.0",
+  version: "3.2.4",
+  containerImage: "ghcr.io/testssl/testssl.sh@sha256:51918b1e954df0acee8c08d3ad5ce306710e4fefe49ed0e0f92728ecf9e7ff34",
   license: "GPL-2.0-only",
   attributionRequired: true,
   upstreamUrl: "https://github.com/testssl/testssl.sh",
