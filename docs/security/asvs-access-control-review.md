@@ -1,6 +1,6 @@
 # T32: Access Control, Tenant & Workflow Verification (OWASP ASVS Review)
 
-This document maps OWERVA's T32 authorization verification module (`packages/auditors/security/src/authorization.ts`) and isolated synthetic fixtures (`fixtures/auth-app`) to [OWASP ASVS](https://asvs.owasp.org/) access control and session expiry verification requirements, and records the mandatory senior reviewer sign-off gate for ELANDRO and POBEMA staging scenarios.
+This document maps OWERVA's T32 authorization verification module (`packages/auditors/security/src/authorization.ts`) and isolated synthetic fixtures (`fixtures/auth-app`) to [OWASP ASVS](https://asvs.owasp.org/) access control and session expiry verification requirements. Independent senior review remains pending. A valid temporary v1 owner approval can authorize narrowly scoped staging checks under the documented exception; it does not count as reviewer sign-off.
 
 ## 1. Scope & Non-Exploratory Principles
 
@@ -26,10 +26,10 @@ This document maps OWERVA's T32 authorization verification module (`packages/aud
 - **POBEMA (`pobema-staging`):** Models multi-store tenant boundaries (`pobema-store-north`, `pobema-store-south`), customer/staff/manager/admin role hierarchy, protected specification files, order approval workflow, synthetic order cleanup, and unknown cross-store shared draft policy (`manual-review`).
 - **Fail-closed real-application guard:** Both scenarios set `requiresOwnerApproval: true` and `requiresStagingFixturesAndOwnerCredentials: true`. Execution refuses (`not-tested`) unless `ScopePolicy` allows staging (`allowNonFixtureModes: true`), a valid `ApprovalSnapshot` with independent reviewer approval or a valid temporary v1 owner approval for staging and external egress is supplied, and `stagingFixturesReady` + `ownerCredentialsSupplied` are confirmed. See [the v1 owner approval policy](./p3-review-status.md#temporary-v1-owner-approval).
 
-## 4. Senior Reviewer Checklist (2–3 h)
+## 4. Independent Review Checklist (2–3 h)
 
 - [ ] Verify `fixtures/auth-app/expected-access.json` and `fixtures/auth-app/server.mjs` remain strictly isolated from real data and credentials.
 - [ ] Review OWASP ASVS V4.1–V4.3 and V3.3 mappings against ELANDRO and POBEMA staging expectation matrices.
 - [ ] Confirm `ApprovalRecord` / `ApprovalSnapshot`, `WorkerSecretBroker` origin-bound leases, and `EvidenceStore` sanitization prevent any test credential or token leakage in `network-log` artifacts or findings.
 - [ ] Confirm synthetic write cleanup runs unconditionally and leaves zero records (`404`/`410` absence check).
-- [ ] Sign off in `docs/security/p3-review-status.md` before enabling staging execution against owner-supplied staging environments.
+- [ ] Record independent sign-off in `docs/security/p3-review-status.md` before v2 production or external scanning. For v1 staging, follow the temporary owner approval gate in that document while leaving independent sign-off pending.

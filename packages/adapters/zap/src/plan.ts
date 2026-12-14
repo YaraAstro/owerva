@@ -30,6 +30,7 @@ export const TranslateZapPlanInputSchema = z
     requestedTestAccountRef: z.string().min(1).optional(),
     deeperScanningEnabled: z.boolean().optional(),
     requiresExternalEgress: z.boolean().optional(),
+    passiveHarImport: z.boolean().optional(),
     reportDir: z.string().min(1),
     reportFile: z.string().min(1).default("zap-report.json"),
     now: z.union([z.date(), z.string()]).optional(),
@@ -44,6 +45,7 @@ export interface TranslateZapPlanInput {
   readonly requestedTestAccountRef?: string;
   readonly deeperScanningEnabled?: boolean;
   readonly requiresExternalEgress?: boolean;
+  readonly passiveHarImport?: boolean;
   readonly requestedLimits?: {
     readonly maxRequestsPerSecond?: number;
     readonly maxRequests?: number;
@@ -101,13 +103,35 @@ const ZapPassiveScanWaitJobSchema = z
   })
   .strict();
 
+const ZapHarImportJobSchema = z
+  .object({
+    type: z.literal("import"),
+    parameters: z
+      .object({
+        type: z.literal("har"),
+        fileName: z.string().min(1),
+      })
+      .strict(),
+  })
+  .strict();
+
+const ZapRequestorJobSchema = z
+  .object({
+    type: z.literal("requestor"),
+    requests: z.array(z.object({
+      url: z.string().url(),
+      method: z.literal("GET"),
+    }).strict()).min(1).max(3),
+  })
+  .strict();
+
 const ZapActiveScanJobSchema = z
   .object({
     type: z.literal("activeScan"),
     parameters: z
       .object({
         context: z.string().min(1),
-        url: z.string().url(),
+        url: z.string().url().optional(),
         maxRuleDurationInMins: z.number().int().min(1).max(5),
         maxScanDurationInMins: z.number().int().min(1).max(30),
         threadPerHost: z.literal(1),
@@ -137,6 +161,8 @@ const ZapReportJobSchema = z
 export const ZapAutomationJobSchema = z.discriminatedUnion("type", [
   ZapPassiveScanConfigJobSchema,
   ZapSpiderJobSchema,
+  ZapHarImportJobSchema,
+  ZapRequestorJobSchema,
   ZapPassiveScanWaitJobSchema,
   ZapActiveScanJobSchema,
   ZapReportJobSchema,
@@ -250,6 +276,9 @@ export function translateZapPlan(
       ...(input.requiresExternalEgress !== undefined
         ? { requiresExternalEgress: input.requiresExternalEgress }
         : {}),
+      ...(input.passiveHarImport !== undefined
+        ? { passiveHarImport: input.passiveHarImport }
+        : {}),
       reportDir: input.reportDir,
       reportFile: input.reportFile ?? "zap-report.json",
       ...(input.now !== undefined ? { now: input.now } : {}),
@@ -275,6 +304,14 @@ export function translateZapPlan(
   const { config } = parsedInput;
   const requestedMode = parsedInput.requestedMode;
   const deeperScanningEnabled = parsedInput.deeperScanningEnabled ?? false;
+
+  if (parsedInput.passiveHarImport && requestedMode !== "passive") {
+    return {
+      allowed: false,
+      code: "ACTIVE_MODE_DISABLED",
+      reason: "Recorded HAR import is available only for passive scanning",
+    };
+  }
 
   if (
     parsedInput.profileOverride === "active-approved" &&
@@ -415,6 +452,28 @@ export function translateZapPlan(
 
   const includeActiveScan =
     requestedMode === "active-scan" && deeperScanningEnabled;
+  const routes = config.target.routes ?? [];
+  const page = new URL(targetCheck.normalized);
+  const seedPaths = [page.pathname, ...routes];
+  const samePaths = (paths: readonly string[] | undefined) =>
+    Boolean(paths && paths.length === seedPaths.length &&
+      JSON.stringify([...paths].sort()) === JSON.stringify([...seedPaths].sort()));
+  const seededActive = includeActiveScan && config.scope.mode !== "fixture" &&
+    config.scope.maxDepth === 0 && config.scope.maxPages === seedPaths.length &&
+    seedPaths.length <= 3;
+  if (includeActiveScan && routes.length > 0 &&
+      (!seededActive || seedPaths.some(p => !/^\/[a-zA-Z0-9/_-]*$/.test(p) || p.includes("//")) ||
+        new Set(seedPaths).size !== seedPaths.length ||
+        !samePaths(config.scope.allowedPaths) ||
+        !samePaths(approvalCheck.record.allowedPaths))) {
+    return { allowed: false, code: "INVALID_PLAN_INPUT",
+      reason: "Active routes require at most three distinct exact paths, matching config and approval paths, and depth zero" };
+  }
+  if (seededActive) {
+    includePaths.splice(0, includePaths.length, ...seedPaths.map(p =>
+      `^${escapeRegexLiteral(page.origin + p)}(?:\\?.*)?$`));
+  }
+  const exactPageActive = seededActive && seedPaths.length === 1;
 
   const profile: ZapProfileName = includeActiveScan
     ? "active-approved"
@@ -446,23 +505,36 @@ export function translateZapPlan(
         enableTags: false,
       },
     },
-    {
-      type: "spider",
-      parameters: {
-        context: contextName,
-        url: targetCheck.normalized,
-        maxDuration: maxDurationMinutes,
-        maxDepth: boundedDepth,
-        maxChildren: boundedChildren,
-        acceptCookies: false,
-        handleODataParametersVisited: false,
-        threadCount: 1,
-      },
-    },
+    parsedInput.passiveHarImport
+      ? {
+          type: "import",
+          parameters: {
+            type: "har",
+            fileName: `${parsedInput.reportDir.replace(/\\/g, "/")}/input.har`,
+          },
+        }
+      : seededActive
+        ? {
+            type: "requestor",
+            requests: seedPaths.map(p => ({ url: new URL(p, page.origin).toString(), method: "GET" as const })),
+          }
+      : {
+          type: "spider",
+          parameters: {
+            context: contextName,
+            url: targetCheck.normalized,
+            maxDuration: maxDurationMinutes,
+            maxDepth: boundedDepth,
+            maxChildren: boundedChildren,
+            acceptCookies: false,
+            handleODataParametersVisited: false,
+            threadCount: 1,
+          },
+        },
     {
       type: "passiveScan-wait",
       parameters: {
-        maxDuration: maxDurationMinutes,
+        maxDuration: seededActive ? 1 : maxDurationMinutes,
       },
     },
   ];
@@ -472,9 +544,11 @@ export function translateZapPlan(
       type: "activeScan",
       parameters: {
         context: contextName,
-        url: targetCheck.normalized,
-        maxRuleDurationInMins: Math.min(2, maxDurationMinutes),
-        maxScanDurationInMins: maxDurationMinutes,
+        ...(!seededActive || exactPageActive ? { url: targetCheck.normalized } : {}),
+        maxRuleDurationInMins: seededActive ? 1 : Math.min(2, maxDurationMinutes),
+        maxScanDurationInMins: seededActive
+          ? Math.max(1, Math.floor(maxDurationMinutes / 3))
+          : maxDurationMinutes,
         threadPerHost: 1,
         delayInMs,
         handleAntiCSRFTokens: false,

@@ -6,8 +6,8 @@ This document records the pinned scanner versions, licenses, profile translation
 
 | Component                               | Pinned Version | Pinned OCI Image                      | License        | Attribution                                                                           |
 | --------------------------------------- | -------------- | ------------------------------------- | -------------- | ------------------------------------------------------------------------------------- |
-| OWASP ZAP (Automation Framework)        | `2.16.1`       | `ghcr.io/zaproxy/zaproxy:2.16.1`      | `Apache-2.0`   | Upstream: <https://www.zaproxy.org/docs/automate/automation-framework/>               |
-| `testssl.sh` (optional TLS diagnostics) | `3.2.0`        | `docker.io/drwetter/testssl.sh:3.2.0` | `GPL-2.0-only` | Required for public-facing diagnostic output: <https://github.com/testssl/testssl.sh> |
+| OWASP ZAP (Automation Framework)        | `2.17.1`       | `ghcr.io/zaproxy/zaproxy:2.17.1`      | `Apache-2.0`   | Upstream: <https://www.zaproxy.org/docs/automate/automation-framework/>               |
+| `testssl.sh` (optional TLS diagnostics) | `3.2.4` | `ghcr.io/testssl/testssl.sh@sha256:51918b1e954df0acee8c08d3ad5ce306710e4fefe49ed0e0f92728ecf9e7ff34` | `GPL-2.0-only` | Required for public-facing diagnostic output: <https://github.com/testssl/testssl.sh> |
 
 Full third-party notices are maintained in [`packages/adapters/zap/NOTICE.md`](../../packages/adapters/zap/NOTICE.md).
 

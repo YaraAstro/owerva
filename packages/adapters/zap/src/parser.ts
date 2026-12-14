@@ -498,6 +498,42 @@ export function parseTestsslReport(
     }
   }
 
+  if (rawObject && typeof rawObject === "object" && !Array.isArray(rawObject)) {
+    const structured = rawObject as Record<string, unknown>;
+    const clientProblems: unknown[] = [];
+    for (const [key, value] of Object.entries(structured)) {
+      if (!/^clientProblem\d+$/.test(key)) continue;
+      if (!Array.isArray(value))
+        throw new TestsslReportParseError(`Invalid testssl scanner diagnostic section: ${key}`);
+      clientProblems.push(...value);
+    }
+    if (Array.isArray(structured.scanResult) && structured.scanResult.some(item =>
+      item && typeof item === "object" && !Array.isArray(item) && "targetHost" in item)) {
+      const target = new URL(input.targetUrl);
+      const entries: unknown[] = [];
+      for (const item of structured.scanResult) {
+        if (!item || typeof item !== "object" || Array.isArray(item))
+          throw new TestsslReportParseError("Invalid structured testssl endpoint");
+        const endpoint = item as Record<string, unknown>;
+        if (endpoint.targetHost !== target.hostname || String(endpoint.port) !== (target.port || "443"))
+          throw new TestsslReportParseError("Structured testssl endpoint outside approved target");
+        for (const value of Object.values(endpoint)) {
+          if (!Array.isArray(value)) continue;
+          for (const finding of value) {
+            if (finding && typeof finding === "object" && !Array.isArray(finding) &&
+                ("id" in finding || "severity" in finding || "finding" in finding))
+              entries.push({ ...finding, port: endpoint.port });
+          }
+        }
+      }
+      if (entries.length === 0)
+        throw new TestsslReportParseError("Structured testssl report has no completed checks");
+      rawObject = { ...structured, scanResult: [...entries, ...clientProblems] };
+    } else if (clientProblems.length > 0 && Array.isArray(structured.scanResult)) {
+      rawObject = { ...structured, scanResult: [...structured.scanResult, ...clientProblems] };
+    }
+  }
+
   const parsedResult = RawTestsslReportSchema.safeParse(rawObject);
   if (!parsedResult.success) {
     throw new TestsslReportParseError(
@@ -517,6 +553,15 @@ export function parseTestsslReport(
   for (const entry of report.scanResult) {
     const ruleId = testsslRuleId(entry.id);
     const findingText = sanitizeTextForExport(entry.finding, leases, 300);
+
+    if (entry.severity === "WARN") {
+      const reason = `testssl.sh scanner warning on '${entry.id}': ${findingText}; no target TLS conclusion`;
+      results.push(TestResult.parse({ ruleId, ruleVersion: report.version,
+        targetId: input.targetId, outcome: "not-tested", evidenceIds: [...input.evidenceIds], reason }));
+      coverage.push(CoverageEntry.parse({ targetId: input.targetId, ruleId,
+        environment: input.environment, planned, outcome: "not-tested", reason }));
+      continue;
+    }
 
     if (entry.severity === "FATAL") {
       const reason = `testssl.sh fatal diagnostic error on '${entry.id}': ${findingText}`;
@@ -565,17 +610,16 @@ export function parseTestsslReport(
       continue;
     }
 
-    const isWarn = entry.severity === "WARN";
     const hasEvidence = input.evidenceIds.length > 0;
-    const outcome: TestResult["outcome"] = isWarn ? "manual-review" : "failed";
+    const outcome: TestResult["outcome"] = "failed";
     const verification: Finding["verification"] =
-      isWarn || !hasEvidence ? "manual-review" : "unverified";
+      !hasEvidence ? "manual-review" : "unverified";
     const manualReviewReason =
       verification === "manual-review"
         ? `TLS diagnostic '${entry.id}' (${entry.severity}) requires human confirmation.`
         : undefined;
 
-    if (isWarn || entry.severity === "LOW") {
+    if (entry.severity === "LOW") {
       falsePositiveReview.push({
         ruleId,
         alertName: entry.id,
@@ -621,7 +665,7 @@ export function parseTestsslReport(
         },
         environment: input.environment,
         severity: mapTestsslSeverity(entry.severity),
-        confidence: isWarn ? "low" : "medium",
+        confidence: "medium",
         verification,
         lifecycle: "open",
         evidenceIds: [...input.evidenceIds],
