@@ -34,6 +34,26 @@ function send(port: number, input: { method?: string; path?: string;
 }
 
 describe("T31 internal active reverse proxy", () => {
+  it("admits only the explicit multi-page allowlist", async () => {
+    const forwarded: string[] = [];
+    const proxy = http.createServer(createActiveRequestHandler({
+      targetOrigin: "https://staging.example.com",
+      allowedPathnames: ["/", "/collection", "/contact"],
+      forward: async request => {
+        forwarded.push(request.url.toString());
+        return { status: 200, headers: {}, body: Buffer.from("ok") };
+      },
+    }));
+    const port = await listen(proxy);
+    expect((await send(port, { path: "/collection?sort=new" })).status).toBe(200);
+    expect((await send(port, { path: "/contact" })).status).toBe(200);
+    expect((await send(port, { path: "/collection/item" })).status).toBe(403);
+    expect((await send(port, { path: "/admin" })).status).toBe(403);
+    expect(forwarded).toEqual([
+      "https://staging.example.com/collection?sort=new",
+      "https://staging.example.com/contact",
+    ]);
+  });
   it("forwards an approved request and rejects wrong host, method, and oversized body", async () => {
     const forwarded: Array<{ url: string; method: string; body?: string;
       headers: Record<string, string> }> = [];

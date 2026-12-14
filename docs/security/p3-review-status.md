@@ -1,6 +1,6 @@
 # P3 Security Review & Enablement Gate (T30–T33)
 
-**Current Posture:** Independent review remains pending. A time-limited owner approval can authorize v1 staging verification through the approval API, subject to the existing scope, containment, credential, and budget checks. The CLI's separate `scan-hosted` command permits a bounded, unauthenticated HTTPS `HEAD` check or optional same-origin static HTML crawl; it does not invoke the browser or external scanners.
+**Current Posture:** Independent review remains pending. A time-limited owner approval can authorize v1 staging verification through the approval API, subject to the existing scope, containment, credential, and budget checks. `scan-hosted` remains a static HTTP check/crawl; separate `scan-live`, `scan-tls-contained`, and `scan-zap-active` paths now exist with their own containment and approval gates. Their bounded validations and remaining coverage limits are recorded in the [gap report](../prior-ticket-gap-report.md).
 
 ## Mandatory Independent Review Gate
 
@@ -37,7 +37,7 @@ Example fields within the record (use real owner and authorization references, n
 }
 ```
 
-This defers independent review; it does not mark it complete. Existing origin/path allowlists, request limits, expiry/revocation checks, credential leases, synthetic write cleanup, `deeperScanningEnabled` for high-impact modes, and `allowNonFixtureModes` for staging still apply. The full CLI `scan` remains fixture-only until browser egress containment is implemented and verified. Remove the `temporaryOwnerApproval` schema and evaluation path before v2 release, then complete independent review before enabling v2 production or external scanning.
+This defers independent review; it does not mark it complete. Existing origin/path allowlists, request limits, expiry/revocation checks, credential leases, synthetic write cleanup, `deeperScanningEnabled` for high-impact modes, and `allowNonFixtureModes` for staging still apply. The original CLI `scan` remains fixture-only; `scan-live` is the separate contained staging path. Remove the `temporaryOwnerApproval` schema and evaluation path before v2 release, then complete independent review before enabling v2 production or external scanning.
 
 ## Sign-off Status
 
@@ -47,6 +47,6 @@ This defers independent review; it does not mark it complete. Existing origin/pa
 | T30 Secret Boundaries & Quarantine   | Implemented & tested                                                                                                                      | `PENDING_INDEPENDENT_REVIEW`  |
 | T30 Worker Contract & Containment    | Implemented & tested                                                                                                                      | `PENDING_INDEPENDENT_REVIEW`  |
 | T30 Rootless Podman Verification     | Rootless `podman-machine-default` (`rootless: true`) verified                                                                             | `PENDING_INDEPENDENT_REVIEW`  |
-| T31 ZAP & `testssl.sh` Integration   | Passive fixture-only adapter & worker verified (`docs/security/zap-integration.md`)                                                       | `PENDING_INDEPENDENT_REVIEW`  |
+| T31 ZAP & `testssl.sh` Integration   | Passive owner-site, bounded TLS, and contained synthetic active paths exercised; live active coverage remains limited ([gap report](../prior-ticket-gap-report.md)) | `PENDING_INDEPENDENT_REVIEW`  |
 | T32 Role, Tenant & Workflow Rules    | Synthetic `fixtures/auth-app` & `authorization.ts` verified; ELANDRO/POBEMA staging gated (`docs/security/asvs-access-control-review.md`) | `PENDING_INDEPENDENT_REVIEW`  |
-| T31–T33 Active / Full External Modes | Disabled by default (`deeperScanningEnabled: false`, `allowNonFixtureModes: false`); bounded `scan-hosted` HTTP checks are separate       | `PENDING_INDEPENDENT_REVIEW`  |
+| T31–T33 Active / Full External Modes | Disabled by default; explicit scoped staging owner approval can enable a contained bounded mode for v1. Comprehensive live coverage remains open. | `PENDING_INDEPENDENT_REVIEW`  |

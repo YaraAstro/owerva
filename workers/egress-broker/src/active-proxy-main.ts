@@ -20,9 +20,10 @@ async function main(): Promise<void> {
   if (broker.protocol !== "http:" || !/^ow_zap_active_broker_[a-f0-9]{10}$/.test(broker.hostname) ||
       broker.port !== "8443" || !/^job-zap-active-[a-f0-9]{10}$/.test(registration.jobId) ||
       !Array.isArray(registration.allowedPathnames) ||
-      registration.allowedPathnames.length !== 1 ||
-      !registration.allowedPathnames.every(path => typeof path === "string" && path.startsWith("/") &&
-        !path.startsWith("//") && !/[\r\n]/.test(path)))
+      registration.allowedPathnames.length < 1 || registration.allowedPathnames.length > 3 ||
+      !registration.allowedPathnames.every(path => typeof path === "string" &&
+        /^\/[a-zA-Z0-9/_-]*$/.test(path) && !path.includes("//")) ||
+      new Set(registration.allowedPathnames).size !== registration.allowedPathnames.length)
     throw new Error("Invalid active proxy registration");
   const token = (await readFile(tokenFile, "utf8")).trim();
   if (!/^[A-Za-z0-9_-]{32,256}$/.test(token)) throw new Error("Invalid active proxy token");

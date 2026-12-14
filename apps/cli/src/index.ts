@@ -329,13 +329,18 @@ program
   .requiredOption("--login-path <path>", "Login path")
   .requiredOption("--auth-endpoint <url>", "Exact approved HTTPS password POST URL")
   .option("--auth-body-profile <profile>", "supabase-password-json or password-json", "supabase-password-json")
+  .option("--email-label <label>", "Exact accessible label for the email field")
+  .option("--password-label <label>", "Exact accessible label for the password field")
+  .option("--submit-name <name>", "Exact accessible name for the submit button")
   .requiredOption("--protected-path <path...>", "One to three protected read-only paths")
-  .action(async (opts: { config: string; approval: string; credentialFile: string; accountRef: string; loginPath: string; authEndpoint: string; authBodyProfile: string; protectedPath: string[] }) => {
+  .action(async (opts: { config: string; approval: string; credentialFile: string; accountRef: string; loginPath: string; authEndpoint: string; authBodyProfile: string; protectedPath: string[]; emailLabel?: string; passwordLabel?: string; submitName?: string }) => {
     try {
       const { runAuthReadScan } = await import("./auth-read.js");
       const result = await runAuthReadScan(opts.config, opts.approval, opts.credentialFile,
         opts.accountRef, opts.loginPath, opts.protectedPath,
-        opts.authEndpoint, opts.authBodyProfile);
+        opts.authEndpoint, opts.authBodyProfile,
+        { emailLabel: opts.emailLabel, passwordLabel: opts.passwordLabel,
+          submitName: opts.submitName });
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       if (result.outcome !== "completed") process.exitCode = EXIT_CODES.INFRA_OR_INCOMPLETE;
     } catch (err) {

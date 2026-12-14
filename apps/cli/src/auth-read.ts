@@ -5,7 +5,7 @@ import { loadConfigFile } from "@owerva/config";
 import { ConfigValidationError, WorkerBroker } from "@owerva/core";
 import { ApprovalRecord } from "@owerva/schema";
 import { evaluateApproval } from "@owerva/scope";
-import { podman } from "./live.js";
+import { brokerDnsArgs, podman } from "./live.js";
 
 /** Only approved, nonsecret fields are allowed across the worker output boundary. */
 export function projectAuthReadResult(output: Record<string, unknown>, accountRef: string, protectedPaths: string[]) {
@@ -50,6 +50,20 @@ export function projectAuthReadResult(output: Record<string, unknown>, accountRe
         ? output.emailPresentAfterClick : null,
       passwordPresentAfterClick: typeof output.passwordPresentAfterClick === "boolean"
         ? output.passwordPresentAfterClick : null,
+      protectedPathIndex: Number.isInteger(output.protectedPathIndex) &&
+        Number(output.protectedPathIndex) >= 0 &&
+        Number(output.protectedPathIndex) < protectedPaths.length
+        ? output.protectedPathIndex : null,
+      protectedChecks: Array.isArray(output.protectedChecks)
+        ? output.protectedChecks.slice(0, protectedPaths.length).flatMap((raw, index) => {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+          const item = raw as Record<string, unknown>;
+          if (item.path !== protectedPaths[index] ||
+              !Number.isInteger(item.status) || Number(item.status) < 100 ||
+              Number(item.status) > 599 || typeof item.remainedProtected !== "boolean") return [];
+          return [{ path: protectedPaths[index], status: item.status,
+            remainedProtected: item.remainedProtected }];
+        }) : [],
       reactErrorCodes: Array.isArray(output.reactErrorCodes)
         ? output.reactErrorCodes.filter((code): code is number =>
           Number.isInteger(code) && code >= 0 && code <= 999).slice(0, 5) : [],
@@ -78,16 +92,21 @@ export function projectAuthReadResult(output: Record<string, unknown>, accountRe
   };
   const anonymous = parseChecks(output.anonymous, "anonymous");
   const authenticated = parseChecks(output.authenticated, "authenticated");
-  if (anonymous.some(item => ![302, 303, 307, 308].includes(Number(item.status))) ||
+  if (output.authPostAttempts !== 1 ||
+      !Number.isInteger(output.authPostStatus) || Number(output.authPostStatus) < 200 ||
+      Number(output.authPostStatus) >= 300 ||
+      anonymous.some(item => ![302, 303, 307, 308].includes(Number(item.status))) ||
       authenticated.some(item => item.status !== 200))
     throw new Error("Authenticated worker reported an incomplete access matrix");
-  return { outcome: "completed", accountRef, anonymous, authenticated };
+  return { outcome: "completed", accountRef, authPostAttempts: 1,
+    authPostStatus: output.authPostStatus, anonymous, authenticated };
 }
 
 export async function runAuthReadScan(
   configFile: string, approvalFile: string, credentialFile: string,
   accountRef: string, loginPath: string, protectedPaths: string[],
   authEndpoint: string, authBodyProfile: string,
+  formLabels: { emailLabel?: string; passwordLabel?: string; submitName?: string } = {},
 ) {
   const config = (await loadConfigFile(configFile)).config;
   const approval = ApprovalRecord.parse(JSON.parse(await readFile(approvalFile, "utf8")));
@@ -126,6 +145,22 @@ export async function runAuthReadScan(
          tokenUrl.search !== "?grant_type=password")) ||
       (authBodyProfile === "password-json" && tokenUrl.search !== ""))
     throw new ConfigValidationError("Authentication endpoint/profile must be exact, HTTPS, and scoped");
+  const safeLabel = (value: string | undefined) => value === undefined ||
+    (value.length > 0 && value.length <= 100 && !/[\x00-\x1f\x7f]/.test(value));
+  if (!safeLabel(formLabels.emailLabel) || !safeLabel(formLabels.passwordLabel) ||
+      !safeLabel(formLabels.submitName))
+    throw new ConfigValidationError("Authentication form labels must be short printable text");
+  const formLocators = {
+    email: formLabels.emailLabel
+      ? { kind: "label", name: formLabels.emailLabel }
+      : { kind: "input-type", name: "email" },
+    password: formLabels.passwordLabel
+      ? { kind: "label", name: formLabels.passwordLabel }
+      : { kind: "input-type", name: "password" },
+    submit: formLabels.submitName
+      ? { kind: "role-button", name: formLabels.submitName }
+      : { kind: "submit-button", name: "submit" },
+  };
   for (const method of ["OPTIONS", "POST"] as const) {
     const check = evaluateApproval({ approval, targetUrl: tokenUrl.toString(),
       environment: "staging", requestedMode: "authenticated-read",
@@ -160,13 +195,14 @@ export async function runAuthReadScan(
     await writeFile(path.join(jobDir, "registration.json"), JSON.stringify({
       job, liveApproval: approval,
       authSpec: { loginPath, protectedPaths, accountRef,
-        authEndpoint: tokenUrl.toString(), authBodyProfile },
+        authEndpoint: tokenUrl.toString(), authBodyProfile, formLocators },
       tokenSha256: createHash("sha256").update(token).digest("hex"),
     }), { mode: 0o600 });
     await writeFile(path.join(jobDir, "token"), token, { mode: 0o600 });
     await podman(["network", "create", "--internal", internalNet]); internalCreated = true;
     await podman(["network", "create", externalNet]); externalCreated = true;
     await podman(["run", "-d", "--name", brokerName, "--network", internalNet,
+      ...brokerDnsArgs(),
       "--read-only", "--user", "65532:65532", "--cap-drop", "ALL",
       "--security-opt", "no-new-privileges:true", "--cpus", "1", "--memory", "512m",
       "--pids-limit", "128", "--mount", `type=bind,source=${jobDir},target=/run/owerva,readonly`,

@@ -672,7 +672,7 @@ export function createCompatibilityAuditor(): Auditor {
       });
 
       const webPolicy = context.config.webFeaturesPolicy;
-      const webFeaturesOut = webPolicy
+      const webFeaturesOut = webPolicy && observations.length > 0
         ? await evaluateWebFeaturesAdvisory({
             runId: context.runId,
             targetId: context.targetUrl,
@@ -695,7 +695,9 @@ export function createCompatibilityAuditor(): Auditor {
             planned: true,
           })
         : null;
-      const webFeatureReason = 'No declared web feature IDs and target-browser policy were supplied';
+      const webFeatureReason = webPolicy
+        ? 'No browser page observations were available to evaluate the declared feature policy'
+        : 'No declared web feature IDs and target-browser policy were supplied';
       const webFeatureResult: TestResult = {
         ruleId: COMPAT_RULE_WEB_FEATURES,
         ruleVersion: COMPAT_RULE_VERSION,
@@ -708,7 +710,7 @@ export function createCompatibilityAuditor(): Auditor {
         targetId: context.targetUrl,
         ruleId: COMPAT_RULE_WEB_FEATURES,
         environment: defaultEnvironments(context)[0]!,
-        planned: false,
+        planned: Boolean(webPolicy),
         outcome: 'not-tested',
         reason: webFeatureReason,
       };

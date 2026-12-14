@@ -121,7 +121,7 @@ const ZapRequestorJobSchema = z
     requests: z.array(z.object({
       url: z.string().url(),
       method: z.literal("GET"),
-    }).strict()).length(1),
+    }).strict()).min(1).max(3),
   })
   .strict();
 
@@ -131,7 +131,7 @@ const ZapActiveScanJobSchema = z
     parameters: z
       .object({
         context: z.string().min(1),
-        url: z.string().url(),
+        url: z.string().url().optional(),
         maxRuleDurationInMins: z.number().int().min(1).max(5),
         maxScanDurationInMins: z.number().int().min(1).max(30),
         threadPerHost: z.literal(1),
@@ -452,13 +452,28 @@ export function translateZapPlan(
 
   const includeActiveScan =
     requestedMode === "active-scan" && deeperScanningEnabled;
-  const exactPageActive = includeActiveScan && config.scope.mode !== "fixture" &&
-    config.scope.maxPages === 1 && config.scope.maxDepth === 0;
-  if (exactPageActive) {
-    const page = new URL(targetCheck.normalized);
-    includePaths.splice(0, includePaths.length,
-      `^${escapeRegexLiteral(page.origin + page.pathname)}(?:\\?.*)?$`);
+  const routes = config.target.routes ?? [];
+  const page = new URL(targetCheck.normalized);
+  const seedPaths = [page.pathname, ...routes];
+  const samePaths = (paths: readonly string[] | undefined) =>
+    Boolean(paths && paths.length === seedPaths.length &&
+      JSON.stringify([...paths].sort()) === JSON.stringify([...seedPaths].sort()));
+  const seededActive = includeActiveScan && config.scope.mode !== "fixture" &&
+    config.scope.maxDepth === 0 && config.scope.maxPages === seedPaths.length &&
+    seedPaths.length <= 3;
+  if (includeActiveScan && routes.length > 0 &&
+      (!seededActive || seedPaths.some(p => !/^\/[a-zA-Z0-9/_-]*$/.test(p) || p.includes("//")) ||
+        new Set(seedPaths).size !== seedPaths.length ||
+        !samePaths(config.scope.allowedPaths) ||
+        !samePaths(approvalCheck.record.allowedPaths))) {
+    return { allowed: false, code: "INVALID_PLAN_INPUT",
+      reason: "Active routes require at most three distinct exact paths, matching config and approval paths, and depth zero" };
   }
+  if (seededActive) {
+    includePaths.splice(0, includePaths.length, ...seedPaths.map(p =>
+      `^${escapeRegexLiteral(page.origin + p)}(?:\\?.*)?$`));
+  }
+  const exactPageActive = seededActive && seedPaths.length === 1;
 
   const profile: ZapProfileName = includeActiveScan
     ? "active-approved"
@@ -498,10 +513,10 @@ export function translateZapPlan(
             fileName: `${parsedInput.reportDir.replace(/\\/g, "/")}/input.har`,
           },
         }
-      : exactPageActive
+      : seededActive
         ? {
             type: "requestor",
-            requests: [{ url: targetCheck.normalized, method: "GET" }],
+            requests: seedPaths.map(p => ({ url: new URL(p, page.origin).toString(), method: "GET" as const })),
           }
       : {
           type: "spider",
@@ -519,7 +534,7 @@ export function translateZapPlan(
     {
       type: "passiveScan-wait",
       parameters: {
-        maxDuration: exactPageActive ? 1 : maxDurationMinutes,
+        maxDuration: seededActive ? 1 : maxDurationMinutes,
       },
     },
   ];
@@ -529,9 +544,9 @@ export function translateZapPlan(
       type: "activeScan",
       parameters: {
         context: contextName,
-        url: targetCheck.normalized,
-        maxRuleDurationInMins: exactPageActive ? 1 : Math.min(2, maxDurationMinutes),
-        maxScanDurationInMins: exactPageActive
+        ...(!seededActive || exactPageActive ? { url: targetCheck.normalized } : {}),
+        maxRuleDurationInMins: seededActive ? 1 : Math.min(2, maxDurationMinutes),
+        maxScanDurationInMins: seededActive
           ? Math.max(1, Math.floor(maxDurationMinutes / 3))
           : maxDurationMinutes,
         threadPerHost: 1,

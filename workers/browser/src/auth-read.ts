@@ -10,6 +10,11 @@ type AuthSpec = {
   accountRef: string;
   authEndpoint: string;
   authBodyProfile: "supabase-password-json" | "password-json";
+  formLocators: {
+    email: { kind: "label" | "input-type"; name: string };
+    password: { kind: "label" | "input-type"; name: string };
+    submit: { kind: "role-button" | "submit-button"; name: string };
+  };
 };
 
 function safePath(value: unknown): value is string {
@@ -17,10 +22,10 @@ function safePath(value: unknown): value is string {
     !value.includes("//") && value.length <= 200;
 }
 
-function parseSpec(input: unknown): AuthSpec {
+export function parseAuthSpec(input: unknown): AuthSpec {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid auth spec");
   const spec = input as Record<string, unknown>;
-  if (Object.keys(spec).sort().join(",") !== "accountRef,authBodyProfile,authEndpoint,loginPath,protectedPaths" ||
+  if (Object.keys(spec).sort().join(",") !== "accountRef,authBodyProfile,authEndpoint,formLocators,loginPath,protectedPaths" ||
       !safePath(spec.loginPath) || !Array.isArray(spec.protectedPaths) ||
       spec.protectedPaths.length < 1 || spec.protectedPaths.length > 3 ||
       !spec.protectedPaths.every(safePath) ||
@@ -37,6 +42,30 @@ function parseSpec(input: unknown): AuthSpec {
          endpoint.search !== "?grant_type=password")) ||
       (spec.authBodyProfile === "password-json" && endpoint.search !== ""))
     throw new Error("Invalid auth endpoint");
+  if (!spec.formLocators || typeof spec.formLocators !== "object" ||
+      Array.isArray(spec.formLocators)) throw new Error("Invalid auth form locators");
+  const form = spec.formLocators as Record<string, unknown>;
+  if (Object.keys(form).sort().join(",") !== "email,password,submit")
+    throw new Error("Invalid auth form locators");
+  for (const field of ["email", "password", "submit"] as const) {
+    const raw = form[field];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new Error("Invalid auth form locator");
+    const locator = raw as Record<string, unknown>;
+    const kinds = field === "submit" ? ["role-button", "submit-button"] : ["label", "input-type"];
+    if (Object.keys(locator).sort().join(",") !== "kind,name" ||
+        !kinds.includes(String(locator.kind)) || typeof locator.name !== "string" ||
+        locator.name.length < 1 || locator.name.length > 100 ||
+        /[\x00-\x1f\x7f]/.test(locator.name) ||
+        (locator.kind === "input-type" && locator.name !== field) ||
+        (locator.kind === "submit-button" && locator.name !== "submit"))
+      throw new Error("Invalid auth form locator");
+  }
+  const emailLocator = form.email as { kind: string; name: string };
+  const passwordLocator = form.password as { kind: string; name: string };
+  if (emailLocator.kind === passwordLocator.kind &&
+      emailLocator.name === passwordLocator.name)
+    throw new Error("Credential fields require distinct locators");
   return spec as AuthSpec;
 }
 
@@ -51,7 +80,7 @@ export async function runAuthReadJob() {
   const registration = JSON.parse(await readFile(registrationFile, "utf8")) as Record<string, unknown>;
   const job = WorkerJobPayload.parse(registration.job);
   const approval = ApprovalRecord.parse(registration.liveApproval);
-  const spec = parseSpec(registration.authSpec);
+  const spec = parseAuthSpec(registration.authSpec);
   if (job.workerType !== "browser" || job.requestedMode !== "authenticated-read" ||
       job.deeperScanningEnabled !== true || job.config.scope.mode !== "staging" ||
       job.requestedTestAccountRef !== spec.accountRef ||
@@ -129,6 +158,8 @@ export async function runAuthReadJob() {
   let formValidAfterClick: boolean | null = null;
   let emailPresentAfterClick: boolean | null = null;
   let passwordPresentAfterClick: boolean | null = null;
+  const protectedChecks: Array<{ path: string; status: number | null; remainedProtected: boolean }> = [];
+  let protectedPathIndex: number | null = null;
   const authenticated = await runApprovedBrowserSession({
     run: async page => {
       const isFirstPartyScript = (raw: string, resourceType: string) => {
@@ -158,19 +189,31 @@ export async function runAuthReadJob() {
       authStep = "await-login-load";
       loginLoadObserved = await page.waitForLoadState("load", { timeout: 15_000 })
         .then(() => true, () => false);
+      const emailField = spec.formLocators.email.kind === "label"
+        ? page.getByLabel(spec.formLocators.email.name, { exact: true })
+        : page.locator('input[type="email"]');
+      const passwordField = spec.formLocators.password.kind === "label"
+        ? page.getByLabel(spec.formLocators.password.name, { exact: true })
+        : page.locator('input[type="password"]');
       authStep = "fill-email";
-      await page.locator('input[type="email"]').fill(email);
+      await emailField.fill(email);
       authStep = "fill-password";
-      await page.locator('input[type="password"]').fill(password);
-      const submitButton = page.locator('button[type="submit"]');
+      await passwordField.fill(password);
+      const submitButton = spec.formLocators.submit.kind === "role-button"
+        ? page.getByRole("button", { name: spec.formLocators.submit.name, exact: true })
+        : page.locator('button[type="submit"]');
       submitButtonVisible = await submitButton.isVisible();
       submitButtonEnabled = await submitButton.isEnabled();
+      const isSubmitControl = await submitButton.evaluate(element =>
+        (element instanceof HTMLButtonElement || element instanceof HTMLInputElement) &&
+        element.type === "submit");
+      if (!isSubmitControl) throw new Error("Selected control is not a form submit button");
+      const fieldValuesPresent = await Promise.all([emailField, passwordField].map(field =>
+        field.evaluate(element => element instanceof HTMLInputElement && element.value.length > 0)));
       formValidBeforeClick = await submitButton.evaluate(button => {
         const form = button.closest("form");
-        return Boolean(form && form.checkValidity() &&
-          form.querySelector<HTMLInputElement>('input[type="email"]')?.value &&
-          form.querySelector<HTMLInputElement>('input[type="password"]')?.value);
-      });
+        return Boolean(form && form.checkValidity());
+      }) && fieldValuesPresent.every(Boolean);
       if (!formValidBeforeClick) throw new Error("Login form invalid before submit");
       // A non-hydrated form must never fall back to a native GET with credentials.
       await submitButton.evaluate(button => {
@@ -197,23 +240,25 @@ export async function runAuthReadJob() {
           const form = button.closest("form");
           return {
             valid: form?.checkValidity() ?? false,
-            email: Boolean(form?.querySelector<HTMLInputElement>('input[type="email"]')?.value),
-            password: Boolean(form?.querySelector<HTMLInputElement>('input[type="password"]')?.value),
           };
         }).catch(() => null);
         formValidAfterClick = after?.valid ?? null;
-        emailPresentAfterClick = after?.email ?? null;
-        passwordPresentAfterClick = after?.password ?? null;
+        emailPresentAfterClick = await emailField.evaluate(element =>
+          element instanceof HTMLInputElement && element.value.length > 0).catch(() => null);
+        passwordPresentAfterClick = await passwordField.evaluate(element =>
+          element instanceof HTMLInputElement && element.value.length > 0).catch(() => null);
         throw error;
       }
-      const checks = [];
-      for (const path of spec.protectedPaths) {
+      for (const [index, path] of spec.protectedPaths.entries()) {
         authStep = "read-protected";
-        const response = await page.goto(new URL(path, origin).toString(), { waitUntil: "domcontentloaded", timeout: 20_000 });
-        checks.push({ path, status: response?.status() ?? null,
+        protectedPathIndex = index;
+        // The access decision is the final main-document response and destination.
+        // Client scripts may keep DOMContentLoaded pending after those are known.
+        const response = await page.goto(new URL(path, origin).toString(), { waitUntil: "commit", timeout: 20_000 });
+        protectedChecks.push({ path, status: response?.status() ?? null,
           remainedProtected: new URL(page.url()).pathname === path });
       }
-      return checks;
+      return protectedChecks;
     },
   }, scope, scope.budget.signal);
   const failureCategory = authenticated.outcome === "completed" ? undefined :
@@ -235,6 +280,7 @@ export async function runAuthReadJob() {
     submitEventObserved, loginFormBusyAfterClick, loginAlertVisible,
     loginLoadObserved, formValidBeforeClick, formValidAfterClick,
     emailPresentAfterClick, passwordPresentAfterClick,
+    protectedPathIndex, protectedChecks,
     failureCategory,
     pageErrorCount: authenticated.pageErrors?.length ?? 0,
     reactErrorCodes: (authenticated.pageErrors ?? []).flatMap(message => {
@@ -242,9 +288,12 @@ export async function runAuthReadJob() {
       return match ? [Number(match[1])] : [];
     }).slice(0, 5),
     reason: "Authenticated journey did not complete" };
-  const passed = anonymous.every(check => check.redirectedToLogin) &&
+  const passed = authPostAttempts === 1 && authPostStatus !== null &&
+    authPostStatus >= 200 && authPostStatus < 300 &&
+    anonymous.every(check => check.redirectedToLogin) &&
     authenticated.value.every(check => check.remainedProtected && check.status === 200);
   return { outcome: passed ? "completed" : "not-tested", accountRef: spec.accountRef,
+    authPostAttempts, authPostStatus,
     anonymous, authenticated: authenticated.value,
     reason: passed ? undefined : "Access matrix differed from expected redirect/allow rules" };
 }

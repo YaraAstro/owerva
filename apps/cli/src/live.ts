@@ -1,14 +1,23 @@
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import path from "node:path";
 import { loadConfigFile } from "@owerva/config";
 import { ConfigValidationError, WorkerBroker } from "@owerva/core";
 import { ApprovalRecord, AuditResult, AuditRun, VisualBaseline } from "@owerva/schema";
-import { evaluateApproval } from "@owerva/scope";
+import { classifyIpAddress, evaluateApproval } from "@owerva/scope";
 
 const BROKER_IMAGE = "localhost/owerva-egress-broker:local";
 const BROWSER_IMAGE = "localhost/owerva-browser-worker:local";
+
+/** Optional resolver for the broker only when a Podman VM cannot reach its inherited DNS. */
+export function brokerDnsArgs(raw = process.env.OWERVA_PODMAN_BROKER_DNS): string[] {
+  if (raw === undefined) return [];
+  if (isIP(raw) !== 4 || classifyIpAddress(raw) !== "public")
+    throw new ConfigValidationError("OWERVA_PODMAN_BROKER_DNS must be a public IPv4 address");
+  return ["--dns", raw];
+}
 
 export async function podman(
   args: string[],
@@ -190,6 +199,7 @@ export async function runLiveScan(configFile: string, approvalFile: string, base
       brokerName,
       "--network",
       internalNet,
+      ...brokerDnsArgs(),
       "--read-only",
       "--user",
       "65532:65532",

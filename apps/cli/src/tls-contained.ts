@@ -6,7 +6,7 @@ import { loadConfigFile } from "@owerva/config";
 import { ConfigValidationError, WorkerBroker } from "@owerva/core";
 import { ApprovalRecord } from "@owerva/schema";
 import { BudgetTracker, createScopePolicy, evaluateApproval } from "@owerva/scope";
-import { podman } from "./live.js";
+import { brokerDnsArgs, podman } from "./live.js";
 
 const BROKER_IMAGE = "localhost/owerva-egress-broker:local";
 
@@ -67,6 +67,7 @@ export async function runContainedTlsScan(configFile: string, approvalFile: stri
     await podman(["network", "create", "--internal", internalNet]); internalCreated = true;
     await podman(["network", "create", externalNet]); externalCreated = true;
     await podman(["run", "-d", "--name", brokerName, "--network", internalNet,
+      ...brokerDnsArgs(),
       "--read-only", "--user", "65532:65532", "--cap-drop", "ALL",
       "--security-opt", "no-new-privileges:true", "--cpus", "1",
       "--memory", "256m", "--pids-limit", "64",

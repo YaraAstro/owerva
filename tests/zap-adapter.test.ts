@@ -113,6 +113,49 @@ function makeFixtureConfig(
 }
 
 describe("T31: ZAP Automation Framework & optional testssl.sh adapter", () => {
+  it("seeds only three explicitly approved active paths and rejects scope drift", () => {
+    const origin = "https://staging.example.com";
+    const makeConfig = (routes: string[], allowedPaths: string[]) =>
+      loadConfigFromString(JSON.stringify({ version: 1, profile: "standard",
+        target: { baseUrl: `${origin}/`, routes },
+        scope: { mode: "staging", allowedOrigins: [origin], allowedPaths,
+          maxPages: 3, maxDepth: 0, maxRequests: 300,
+          maxBytes: 20_000_000, maxDurationMs: 300_000 },
+      }), { format: "json" }).config;
+    const approval = makeApproval({ environment: "staging", allowedOrigins: [origin],
+      allowedPaths: ["/", "/collection", "/contact"],
+      allowedModes: ["active-scan"], allowedMethods: ["GET", "POST"],
+      limits: { maxRequestsPerSecond: 5, maxRequests: 300,
+        maxDurationMs: 300_000, maxPages: 3, maxBytes: 20_000_000 },
+      reviewer: { reviewerId: "fixture-reviewer", status: "approved",
+        reviewedAt: new Date().toISOString(), writtenApprovalRef: "FIXTURE-ACTIVE",
+        approvedModes: ["active-scan"], approvedEgress: true },
+    });
+    const config = makeConfig(["/collection", "/contact"], ["/", "/collection", "/contact"]);
+    const translate = (candidate: typeof config) => translateZapPlan({ config: candidate,
+      approval, requestedMode: "active-scan", deeperScanningEnabled: true,
+      requiresExternalEgress: true, reportDir: "/zap/wrk" });
+    const result = translate(config);
+    expect(result.allowed).toBe(true);
+    if (!result.allowed) return;
+    const parsed = parseZapPlanYaml(result.yaml);
+    const requestor = parsed.jobs.find(job => job.type === "requestor");
+    expect(requestor).toMatchObject({ requests: [
+      { url: `${origin}/`, method: "GET" },
+      { url: `${origin}/collection`, method: "GET" },
+      { url: `${origin}/contact`, method: "GET" },
+    ] });
+    const active = parsed.jobs.find(job => job.type === "activeScan");
+    expect(active?.parameters).not.toHaveProperty("url");
+    const includes = parsed.env.contexts[0]!.includePaths;
+    expect(includes).toHaveLength(3);
+    expect(includes.every(pattern => pattern.endsWith("(?:\\?.*)?$"))).toBe(true);
+    expect(includes.some(pattern => new RegExp(pattern).test(`${origin}/contact?from=scan`))).toBe(true);
+    expect(includes.some(pattern => new RegExp(pattern).test(`${origin}/contact/private`))).toBe(false);
+    expect(includes.some(pattern => new RegExp(pattern).test(`${origin}/admin`))).toBe(false);
+    expect(translate(makeConfig(["/collection", "/contact"], ["/"])) )
+      .toMatchObject({ allowed: false, code: "INVALID_PLAN_INPUT" });
+  });
   it("refuses a remote active plan at execution without a verified contained runner", async () => {
     const config = loadConfigFromString(JSON.stringify({ version: 1, profile: "standard",
       target: { baseUrl: "https://staging.example.com/good" },

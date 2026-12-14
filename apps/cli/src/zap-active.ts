@@ -8,7 +8,7 @@ import { loadConfigFile } from "@owerva/config";
 import { ConfigValidationError, WorkerBroker } from "@owerva/core";
 import { ApprovalRecord, CoverageEntry, TestResult } from "@owerva/schema";
 import { BudgetTracker, createScopePolicy, evaluateApproval } from "@owerva/scope";
-import { podman } from "./live.js";
+import { brokerDnsArgs, podman } from "./live.js";
 
 const BROKER_IMAGE = "localhost/owerva-egress-broker:local";
 const PROXY_IMAGE = "localhost/owerva-zap-active-proxy:local";
@@ -89,24 +89,43 @@ export async function runContainedActiveZapScan(configFile: string, approvalFile
   const config = (await loadConfigFile(configFile)).config;
   const approval = ApprovalRecord.parse(JSON.parse(await readFile(approvalFile, "utf8")));
   const target = new URL(config.target.baseUrl);
+  const routes = config.target.routes ?? [];
+  const allowedPathnames = [target.pathname, ...routes];
+  const multiPath = routes.length > 0;
+  const samePaths = (paths: readonly string[] | undefined) =>
+    Boolean(paths && paths.length === allowedPathnames.length &&
+      JSON.stringify([...paths].sort()) === JSON.stringify([...allowedPathnames].sort()));
+  const routeSelectionValid = routes.length <= 2 &&
+    allowedPathnames.every(p => /^\/[a-zA-Z0-9/_-]*$/.test(p) && !p.includes("//")) &&
+    new Set(allowedPathnames).size === allowedPathnames.length &&
+    (!multiPath || (config.scope.maxPages === allowedPathnames.length &&
+      samePaths(config.scope.allowedPaths) && samePaths(approval.allowedPaths)));
+  const maxRequests = multiPath ? 300 : 100;
+  const maxBytes = multiPath ? 20_000_000 : 10_000_000;
+  const maxDurationMs = multiPath ? 300_000 : 180_000;
   if (config.scope.mode !== "staging" || config.profile !== "standard" ||
       target.protocol !== "https:" || target.port || target.username || target.password ||
       target.search || target.hash || !/^[a-z0-9.-]+$/i.test(target.hostname) ||
       config.scope.allowedOrigins.length !== 1 || config.scope.allowedOrigins[0] !== target.origin ||
-      config.scope.maxPages > 1 || config.scope.maxDepth > 0 ||
-      config.scope.maxRequests > 100 || config.scope.maxBytes > 10_000_000 ||
-      config.scope.maxDurationMs > 180_000 ||
-      (config.target.routes?.length ?? 0) > 0 || config.target.includeSitemap ||
+      !routeSelectionValid || config.scope.maxPages > (multiPath ? 3 : 1) ||
+      config.scope.maxDepth > 0 ||
+      config.scope.maxRequests > maxRequests || config.scope.maxBytes > maxBytes ||
+      config.scope.maxDurationMs > maxDurationMs ||
+      config.target.includeSitemap ||
       (config.journeys?.length ?? 0) > 0 ||
       !approval.allowedModes.includes("active-scan") ||
       !approval.allowedMethods.includes("GET") || !approval.allowedMethods.includes("POST"))
-    throw new ConfigValidationError("Active ZAP requires a separately approved standard HTTPS staging origin, one page, depth 0, <=100 requests, <=10 MB, <=180 seconds, and GET/POST authorization");
-  const decision = evaluateApproval({ approval, targetUrl: target.toString(),
-    environment: "staging", requestedMode: "active-scan", requestedMethod: "POST",
-    deeperScanningEnabled: true, requiresExternalEgress: true,
-    requestedLimits: { maxRequests: config.scope.maxRequests,
-      maxDurationMs: config.scope.maxDurationMs } });
-  if (!decision.allowed) throw new ConfigValidationError(`${decision.code}: ${decision.reason}`);
+    throw new ConfigValidationError("Active ZAP requires separately approved exact HTTPS staging paths, depth 0, bounded pages/requests/bytes/time, and GET/POST authorization");
+  for (const pathname of allowedPathnames) {
+    const decision = evaluateApproval({ approval,
+      targetUrl: new URL(pathname, target.origin).toString(),
+      environment: "staging", requestedMode: "active-scan", requestedMethod: "POST",
+      deeperScanningEnabled: true, requiresExternalEgress: true,
+      requestedLimits: { maxRequests: config.scope.maxRequests,
+        maxDurationMs: config.scope.maxDurationMs,
+        maxPages: config.scope.maxPages, maxBytes: config.scope.maxBytes } });
+    if (!decision.allowed) throw new ConfigValidationError(`${decision.code}: ${decision.reason}`);
+  }
   const policy = createScopePolicy(config, { allowNonFixtureModes: true });
   if (!policy) throw new ConfigValidationError("Active ZAP scope policy unavailable");
   for (const image of [BROKER_IMAGE, PROXY_IMAGE, PINNED_ZAP_TOOL.containerImage]) {
@@ -153,7 +172,7 @@ export async function runContainedActiveZapScan(configFile: string, approvalFile
       tokenSha256: createHash("sha256").update(token).digest("hex"),
     }), { mode: 0o600 });
     await writeFile(path.join(proxyDir, "active-proxy-registration.json"), JSON.stringify({
-      targetOrigin: target.origin, allowedPathnames: [target.pathname],
+      targetOrigin: target.origin, allowedPathnames,
       brokerUrl: `http://${brokerName}:8443`, jobId,
     }), { mode: 0o600 });
     await writeFile(path.join(proxyDir, "token"), token, { mode: 0o600 });
@@ -162,6 +181,7 @@ export async function runContainedActiveZapScan(configFile: string, approvalFile
     await podman(["network", "create", "--internal", brokerNet]); brokerNetCreated = true;
     await podman(["network", "create", externalNet]); externalCreated = true;
     await podman(["run", "-d", "--name", brokerName, "--network", brokerNet,
+      ...brokerDnsArgs(),
       "--read-only", "--user", "65532:65532", "--cap-drop", "ALL",
       "--security-opt", "no-new-privileges:true", "--cpus", "1",
       "--memory", "512m", "--pids-limit", "128",
